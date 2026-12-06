@@ -150,8 +150,10 @@ class MotoreArchitetto:
             html += '<tr>'
             for c in range(stato['cols']):
                 val = temp_grid[r][c]
-                bg = "black" if val == "#" else "white"
-                if val in ("#", " "):
+                bg = "white"
+                if val == "#":
+                    cella_contenuto = '<div style="width: 32px; height: 32px; background-color: rgb(0,0,0);"></div>'
+                elif val == " ":
                     cella_contenuto = "&nbsp;"
                 elif str(val).startswith("<span"):
                     cella_contenuto = val
