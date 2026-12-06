@@ -686,4 +686,25 @@ def main():
     with col1:
         st.subheader("Orizzontali")
         if orizz_mostra:
-            for item in or
+            for item in orizz_mostra:
+                num_txt = f"{item['num']}. " if item.get('num') else f"R{item['r']} C{item['c']}: "
+                st.write(f"{num_txt}**{item['p']}**")
+                if item.get("definizione"):
+                    st.write(item["definizione"])
+        else:
+            st.write("Nessuna parola.")
+
+    with col2:
+        st.subheader("Verticali")
+        if vert_mostra:
+            for item in vert_mostra:
+                num_txt = f"{item['num']}. " if item.get('num') else f"R{item['r']} C{item['c']}: "
+                st.write(f"{num_txt}**{item['p']}**")
+                if item.get("definizione"):
+                    st.write(item["definizione"])
+        else:
+            st.write("Nessuna parola.")
+
+
+if __name__ == "__main__":
+    main()
