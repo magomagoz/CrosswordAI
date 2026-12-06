@@ -155,7 +155,7 @@ class MotoreArchitetto:
                 display = val if (val != " " and val != "#") else "&nbsp;"
                 
                 # Sostituito colore esadecimale #555 con rgb(85,85,85)
-                numero_html = f'<div style="position: absolute; top: 2px; left: 2px; font-size: 9px; color: rgb(85,85,85);">{numeri[(r,c)]}</div>' if (r,c) in numeri else ""
+                numero_html = f'<div style="position: absolute; top: 2px; left: 2px; font-size: 9px; color: rgb(65,65,65);">{numeri[(r,c)]}</div>' if (r,c) in numeri else ""
                 
                 # Sostituito bordo esadecimale #444 con rgb(68,68,68)
                 html += f'<td style="border: 1px solid rgb(68,68,68); width: 40px; height: 40px; text-align: center; font-weight: bold; background: {bg}; position: relative; padding: 0;"><div style="position: relative; width: 100%; height: 100%; display: flex; align-items: center; justify-content: center;">{numero_html}<span>{display}</span></div></td>'
