@@ -740,4 +740,13 @@ def main():
         st.subheader("Verticali")
         if vert_mostra:
             for item in vert_mostra:
-                num_txt =
+                num_txt = f"{item['num']}. " if item.get('num') else f"R{item['r']} C{item['c']}: "
+                st.write(f"{num_txt}**{item['p']}**")
+                if item.get("definizione"):
+                    st.write(item["definizione"])
+        else:
+            st.write("Nessuna parola.")
+
+
+if __name__ == "__main__":
+    main()
