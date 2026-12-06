@@ -489,6 +489,38 @@ class MotoreArchitetto:
 def _azzera_esiti_finali():
     st.session_state.pacchetto_finale = None
     st.session_state.verifica_definizioni = None
+    st.session_state.blocco_pdf_attivo = False
+    st.session_state.forza_generazione_pdf = False
+
+
+def _costruisci_pacchetto_finale(stato, cache):
+    orizz_raw, vert_raw = MotoreArchitetto.estrai_parole_da_griglia(stato)
+
+    orizz_def = [
+        {
+            **item,
+            "definizione": EstrattoreDefinizioniWeb.ottieni_definizione(item["p"], cache)
+        }
+        for item in orizz_raw
+    ]
+
+    vert_def = [
+        {
+            **item,
+            "definizione": EstrattoreDefinizioniWeb.ottieni_definizione(item["p"], cache)
+        }
+        for item in vert_raw
+    ]
+
+    pdf_pieno = MotoreArchitetto.genera_pdf(stato, True, orizz_def, vert_def)
+    pdf_vuoto = MotoreArchitetto.genera_pdf(stato, False, orizz_def, vert_def)
+
+    return {
+        "orizzontali": orizz_def,
+        "verticali": vert_def,
+        "pdf_pieno": pdf_pieno,
+        "pdf_vuoto": pdf_vuoto
+    }
 
 
 def main():
@@ -502,6 +534,10 @@ def main():
         st.session_state.pacchetto_finale = None
     if 'verifica_definizioni' not in st.session_state:
         st.session_state.verifica_definizioni = None
+    if 'blocco_pdf_attivo' not in st.session_state:
+        st.session_state.blocco_pdf_attivo = False
+    if 'forza_generazione_pdf' not in st.session_state:
+        st.session_state.forza_generazione_pdf = False
 
     stato = st.session_state.schema
 
@@ -590,43 +626,49 @@ def main():
 
         if st.button("✅ VERIFICA DEFINIZIONI", use_container_width=True):
             with st.spinner("Verifica esistenza e qualità delle definizioni sul web..."):
-                st.session_state.verifica_definizioni = EstrattoreDefinizioniWeb.verifica_definizioni(
+                esito = EstrattoreDefinizioniWeb.verifica_definizioni(
                     stato, st.session_state.cache_definizioni
                 )
+                st.session_state.verifica_definizioni = esito
+                st.session_state.forza_generazione_pdf = False
+                if not esito["tutto_ok"]:
+                    st.session_state.blocco_pdf_attivo = True
+                    st.session_state.pacchetto_finale = None
+                else:
+                    st.session_state.blocco_pdf_attivo = False
             st.rerun()
 
         if st.button("🧩 GENERA SCHEMI E DEFINIZIONI", use_container_width=True):
-            with st.spinner("Estrazione parole e ricerca definizioni sul web..."):
-                orizz_raw, vert_raw = MotoreArchitetto.estrai_parole_da_griglia(stato)
+            with st.spinner("Controllo definizioni e generazione schemi..."):
+                esito = EstrattoreDefinizioniWeb.verifica_definizioni(
+                    stato, st.session_state.cache_definizioni
+                )
+                st.session_state.verifica_definizioni = esito
 
-                orizz_def = []
-                for item in orizz_raw:
-                    orizz_def.append({
-                        **item,
-                        "definizione": EstrattoreDefinizioniWeb.ottieni_definizione(
-                            item["p"], st.session_state.cache_definizioni
-                        )
-                    })
-
-                vert_def = []
-                for item in vert_raw:
-                    vert_def.append({
-                        **item,
-                        "definizione": EstrattoreDefinizioniWeb.ottieni_definizione(
-                            item["p"], st.session_state.cache_definizioni
-                        )
-                    })
-
-                pdf_pieno = MotoreArchitetto.genera_pdf(stato, True, orizz_def, vert_def)
-                pdf_vuoto = MotoreArchitetto.genera_pdf(stato, False, orizz_def, vert_def)
-
-                st.session_state.pacchetto_finale = {
-                    "orizzontali": orizz_def,
-                    "verticali": vert_def,
-                    "pdf_pieno": pdf_pieno,
-                    "pdf_vuoto": pdf_vuoto
-                }
+                if not esito["tutto_ok"] and not st.session_state.forza_generazione_pdf:
+                    st.session_state.blocco_pdf_attivo = True
+                    st.session_state.pacchetto_finale = None
+                else:
+                    st.session_state.blocco_pdf_attivo = False
+                    st.session_state.pacchetto_finale = _costruisci_pacchetto_finale(
+                        stato, st.session_state.cache_definizioni
+                    )
+                    st.session_state.forza_generazione_pdf = False
             st.rerun()
+
+        if st.session_state.blocco_pdf_attivo:
+            st.warning(
+                "Generazione PDF bloccata: ci sono definizioni mancanti o con errori."
+            )
+            if st.button("⚠️ FORZA GENERAZIONE PDF", use_container_width=True):
+                with st.spinner("Generazione forzata dei PDF in corso..."):
+                    st.session_state.forza_generazione_pdf = True
+                    st.session_state.blocco_pdf_attivo = False
+                    st.session_state.pacchetto_finale = _costruisci_pacchetto_finale(
+                        stato, st.session_state.cache_definizioni
+                    )
+                    st.session_state.forza_generazione_pdf = False
+                st.rerun()
 
         if st.session_state.pacchetto_finale:
             st.download_button(
@@ -661,7 +703,7 @@ def main():
             st.success(f"Verifica completata: tutte le {esito['totale']} definizioni sono presenti e senza errori.")
         else:
             st.error(
-                f"Verifica completata: {len(esito['problemi'])} su {esito['totale']} voci presentano problemi o definizioni mancanti."
+                f"Generazione PDF bloccata: {len(esito['problemi'])} su {esito['totale']} voci presentano definizioni mancanti o errori."
             )
             for prob in esito["problemi"]:
                 rif = f"{prob['num']}. " if prob.get("num") else f"R{prob['r']} C{prob['c']} - "
@@ -698,13 +740,4 @@ def main():
         st.subheader("Verticali")
         if vert_mostra:
             for item in vert_mostra:
-                num_txt = f"{item['num']}. " if item.get('num') else f"R{item['r']} C{item['c']}: "
-                st.write(f"{num_txt}**{item['p']}**")
-                if item.get("definizione"):
-                    st.write(item["definizione"])
-        else:
-            st.write("Nessuna parola.")
-
-
-if __name__ == "__main__":
-    main()
+                num_txt =
