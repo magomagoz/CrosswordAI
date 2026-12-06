@@ -144,7 +144,6 @@ class MotoreArchitetto:
             for i in range(len(p)):
                 rr, cc = (r+i, c) if o == 'V' else (r, c+i)
                 if 0 <= rr < stato['rows'] and 0 <= cc < stato['cols']:
-                    # Sostituito esadecimale con colore rgb() per evitare conflitti Markdown
                     temp_grid[rr][cc] = f'<span style="color: rgb(0,123,255);">{p[i]}</span>'
         
         for r in range(stato['rows']):
@@ -152,13 +151,16 @@ class MotoreArchitetto:
             for c in range(stato['cols']):
                 val = temp_grid[r][c]
                 bg = "black" if val == "#" else "white"
-                display = val if (val != " " and val != "#") else "&nbsp;"
+                if val in ("#", " "):
+                    cella_contenuto = "&nbsp;"
+                elif str(val).startswith("<span"):
+                    cella_contenuto = val
+                else:
+                    cella_contenuto = f'<span style="color: rgb(50,50,50);">{val}</span>'
                 
-                # Sostituito colore esadecimale #555 con rgb(85,85,85)
                 numero_html = f'<div style="position: absolute; top: 2px; left: 2px; font-size: 9px; color: rgb(85,85,85);">{numeri[(r,c)]}</div>' if (r,c) in numeri else ""
                 
-                # Sostituito bordo esadecimale #444 con rgb(68,68,68)
-                html += f'<td style="border: 1px solid rgb(38,38,38); width: 40px; height: 40px; text-align: center; font-weight: bold; background: {bg}; position: relative; padding: 0;"><div style="position: relative; width: 100%; height: 100%; display: flex; align-items: center; justify-content: center;">{numero_html}<span>{display}</span></div></td>'
+                html += f'<td style="border: 1px solid rgb(38,38,38); width: 40px; height: 40px; text-align: center; font-weight: bold; background: {bg}; position: relative; padding: 0;"><div style="position: relative; width: 100%; height: 100%; display: flex; align-items: center; justify-content: center;">{numero_html}{cella_contenuto}</div></td>'
             html += '</tr>'
         html += '</table>'
         return html
@@ -200,9 +202,17 @@ def main():
                 idx = st.selectbox("Posizioni:", range(len(risultato)), format_func=lambda x: f"{risultato[x]['o']} - R{risultato[x]['r']+1}, C{risultato[x]['c']+1}")
                 anteprima_data = {'p': p_in, 'r': risultato[idx]['r'], 'c': risultato[idx]['c'], 'o': risultato[idx]['o']}
                 
-                if st.button("🚀 CONFERMA E SCRIVI"):
-                    MotoreArchitetto.inserisci_parola(stato, p_in, risultato[idx]['r'], risultato[idx]['c'], risultato[idx]['o'])
-                    st.rerun()
+                def conferma_parola():
+                    MotoreArchitetto.inserisci_parola(
+                        stato,
+                        p_in,
+                        risultato[idx]['r'],
+                        risultato[idx]['c'],
+                        risultato[idx]['o']
+                    )
+                    st.session_state["input_parola"] = ""
+
+                st.button("🚀 CONFERMA E SCRIVI", on_click=conferma_parola)
             else: 
                 st.error("Nessun incastro possibile.")
 
@@ -243,7 +253,6 @@ def main():
     
     codice_tabella = MotoreArchitetto.render_html(stato, anteprima_data)
     
-    # RENDER BLINDATO: Usa st.html se supportato (evita del tutto il motore markdown)
     if hasattr(st, "html"):
         st.html(codice_tabella)
     else:
