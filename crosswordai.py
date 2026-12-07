@@ -173,8 +173,8 @@ class EstrattoreDefinizioniWeb:
                     celle = [cls._pulisci_testo(c) for c in celle_raw if cls._pulisci_testo(c)]
                     if len(celle) >= 2 and celle[0].upper() == p:
                         for blocco in celle[1:]:
-                            for riga in re.split(r"\s{2,}|\n|•", blocco):
-                                pulita = cls._pulisci_testo(riga)
+                            for riga in re.split(r"\s{2,}|\n|•|\*", blocco):
+                                pulita = cls._pulisci_testo(riga).strip(" *")
                                 if pulita:
                                     candidati.append(pulita)
 
@@ -207,8 +207,10 @@ class EstrattoreDefinizioniWeb:
         if not testo:
             return ""
         testo = html_lib.unescape(str(testo))
-        testo = re.sub(r"<[^>]+>", " ", testo)
+
+        testo = re.sub(r"\*+", "", testo)
         testo = re.sub(r"\s+", " ", testo).strip()
+
         return testo
 
     @classmethod
@@ -232,6 +234,10 @@ class EstrattoreDefinizioniWeb:
         pulito = cls._pulisci_testo(testo_grezzo)
         if not pulito:
             return f"Definizione non trovata online per {parola}"
+
+        # Rimuove asterischi singoli o multipli
+        pulito = re.sub(r"\*+", "", pulito)
+        pulito = re.sub(r"\s+", " ", pulito).strip()
 
         frasi = re.split(r"(?<=[.!?;])\s+", pulito)
         prima = frasi[0].strip() if frasi else pulito
