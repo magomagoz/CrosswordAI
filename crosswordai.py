@@ -347,25 +347,67 @@ class MotoreArchitetto:
 
     @staticmethod
     def elimina_parola(stato, parola_da_eliminare):
-        MotoreArchitetto.salva_stato(stato)
-        p = parola_da_eliminare.upper()
-        nuova_lista = [item for item in stato['parole_usate'] if item['p'] != p]
-
-        if len(nuova_lista) == len(stato['parole_usate']):
+        p = (parola_da_eliminare or "").strip().upper()
+        if not p:
             return False
 
+        MotoreArchitetto.salva_stato(stato)
+        nuova_lista = [
+            item for item in stato['parole_usate']
+            if str(item.get('p', '')).strip().upper() != p
+        ]
+
+        trovata_in_lista = len(nuova_lista) != len(stato['parole_usate'])
         stato['parole_usate'] = nuova_lista
+
+        # Ricostruisce le lettere delle parole rimaste mantenendo le caselle nere '#'
         for r in range(stato['rows']):
             for c in range(stato['cols']):
                 if stato['griglia'][r][c] != '#':
                     stato['griglia'][r][c] = ' '
 
         for item in stato['parole_usate']:
-            p_curr, orient, r_curr, c_curr = item['p'], item['o'], item['r']-1, item['c']-1
+            p_curr = str(item['p']).strip().upper()
+            orient = item['o']
+            r_curr = int(item['r']) - 1
+            c_curr = int(item['c']) - 1
             for i in range(len(p_curr)):
-                rr, cc = (r_curr+i, c_curr) if orient == 'V' else (r_curr, c_curr+i)
-                if 0 <= rr < stato['rows'] and 0 <= cc < stato['cols']:
+                rr, cc = (r_curr + i, c_curr) if orient == 'V' else (r_curr, c_curr + i)
+                if 0 <= rr < stato['rows'] and 0 <= cc < stato['cols'] and stato['griglia'][rr][cc] != '#':
                     stato['griglia'][rr][cc] = p_curr[i]
+
+        # Se la parola non era tracciata in parole_usate, prova a rimuoverla se presente in griglia
+        if not trovata_in_lista:
+            rimossa_da_griglia = False
+            rows, cols = stato['rows'], stato['cols']
+            grid = stato['griglia']
+
+            # Controllo orizzontale
+            for r in range(rows):
+                riga_str = "".join(grid[r][c] if grid[r][c].isalpha() else " " for c in range(cols))
+                idx = riga_str.find(p)
+                while idx != -1:
+                    for k in range(len(p)):
+                        if grid[r][idx + k] != '#':
+                            grid[r][idx + k] = ' '
+                    rimossa_da_griglia = True
+                    idx = riga_str.find(p, idx + 1)
+
+            # Controllo verticale
+            for c in range(cols):
+                col_str = "".join(grid[r][c] if grid[r][c].isalpha() else " " for r in range(rows))
+                idx = col_str.find(p)
+                while idx != -1:
+                    for k in range(len(p)):
+                        if grid[idx + k][c] != '#':
+                            grid[idx + k][c] = ' '
+                    rimossa_da_griglia = True
+                    idx = col_str.find(p, idx + 1)
+
+            if not rimossa_da_griglia:
+                stato['storico_undo'].pop()
+                return False
+
         return True
 
     @staticmethod
