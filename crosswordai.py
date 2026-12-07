@@ -268,37 +268,6 @@ class EstrattoreDefinizioniWeb:
         return None
 
     @classmethod
-    def _cerca_wiktionary_rest(cls, parola):
-        termine = (parola or "").lower().strip()
-        if not termine:
-            return None
-        url = f"https://it.wiktionary.org/api/rest_v1/page/definition/{termine}"
-        try:
-            res = requests.get(url, headers=cls.HEADERS, timeout=6)
-            if res.status_code != 200:
-                return None
-            dati = res.json()
-            sezioni = []
-            if isinstance(dati, dict):
-                if "it" in dati:
-                    sezioni.append(dati["it"])
-                for lingua, voci in dati.items():
-                    if lingua != "it":
-                        sezioni.append(voci)
-
-            for voci in sezioni:
-                if not isinstance(voci, list):
-                    continue
-                for voce in voci:
-                    for item in voce.get("definitions", []):
-                        sintesi = cls._sintetizza_definizione(parola, item.get("definition", ""))
-                        if sintesi:
-                            return sintesi
-        except Exception:
-            return None
-        return None
-
-    @classmethod
     def _cerca_wikipedia(cls, parola):
         termine = parola.capitalize().strip()
         url = f"https://it.wikipedia.org/api/rest_v1/page/summary/{termine}"
