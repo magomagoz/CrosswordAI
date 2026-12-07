@@ -1,17 +1,27 @@
-import re
 import html as html_lib
+import re
+import unicodedata
 import requests
 import streamlit as st
 from fpdf import FPDF
 
+try:
+    from bs4 import BeautifulSoup
+except ImportError:
+    BeautifulSoup = None
+
 
 class EstrattoreDefinizioniWeb:
     """
-    Recupera definizioni da fonti web (Wiktionary IT -> Wikipedia IT),
-    le adatta a uno stile sintetico da cruciverba e ne verifica la validita.
+    Recupera definizioni da Dizy, Treccani, Wiktionary IT e Wikipedia IT,
+    le adatta a stile cruciverba e rimuove la parola soluzione dalla definizione.
     """
     HEADERS = {
-        "User-Agent": "CruciverbaArchitetto/1.0 (Streamlit App)"
+        "User-Agent": (
+            "Mozilla/5.0 (iPad; CPU OS 17_0 like Mac OS X) "
+            "AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
+        ),
+        "Accept-Language": "it-IT,it;q=0.9,en;q=0.8",
     }
 
     MARKER_ERRORE = (
@@ -30,10 +40,26 @@ class EstrattoreDefinizioniWeb:
         return testo
 
     @classmethod
+    def _slug_vocabolo(cls, parola):
+        norm = unicodedata.normalize("NFKD", parola.lower().strip())
+        senza_accenti = "".join(ch for ch in norm if not unicodedata.combining(ch))
+        return re.sub(r"[^a-z0-9-]", "", senza_accenti)
+
+    @classmethod
+    def _maschera_soluzione(cls, definizione, parola):
+        p = (parola or "").strip()
+        if not p or not definizione:
+            return definizione
+        pattern = re.compile(rf"\b{re.escape(p)}[a-zàèéìòù]*\b", flags=re.IGNORECASE)
+        mascherata = pattern.sub("...", definizione)
+        mascherata = re.sub(r"(\.\.\.\s*)+", "... ", mascherata)
+        return re.sub(r"\s+", " ", mascherata).strip()
+
+    @classmethod
     def _sintetizza_definizione(cls, parola, testo_grezzo):
         pulito = cls._pulisci_testo(testo_grezzo)
         if not pulito:
-            return f"Definizione non trovata sul web per {parola}"
+            return f"Definizione non trovata online per {parola}"
 
         frasi = re.split(r"(?<=[.!?;])\s+", pulito)
         prima = frasi[0].strip() if frasi else pulito
@@ -45,15 +71,100 @@ class EstrattoreDefinizioniWeb:
             flags=re.IGNORECASE
         ).strip()
 
-        if prima:
-            prima = prima[0].upper() + prima[1:]
-        prima = prima.rstrip(". ")
+        prima = cls._maschera_soluzione(prima, parola)
+        prima = prima.rstrip(". ").strip()
 
         if len(prima) > 135:
             troncata = prima[:132].rsplit(" ", 1)[0].rstrip(",;:")
             prima = f"{troncata}..."
 
-        return prima if prima else f"Voce relativa a {parola.lower()}"
+        if prima:
+            prima = prima[0].upper() + prima[1:]
+            return prima
+        return f"Voce di {len(parola)} lettere da definire"
+
+    @classmethod
+    def _estrai_testo_html(cls, html_raw, selettori):
+        if not html_raw:
+            return None
+        if BeautifulSoup is not None:
+            soup = BeautifulSoup(html_raw, "html.parser")
+            for tag in soup(["script", "style", "nav", "header", "footer"]):
+                tag.decompose()
+            for sel in selettori:
+                el = soup.select_one(sel)
+                if el:
+                    txt = cls._pulisci_testo(el.get_text(" ", strip=True))
+                    if len(txt) >= 8:
+                        return txt
+        else:
+            for pattern in selettori:
+                match = re.search(pattern, html_raw, flags=re.IGNORECASE | re.DOTALL)
+                if match:
+                    txt = cls._pulisci_testo(match.group(1))
+                    if len(txt) >= 8:
+                        return txt
+        return None
+
+    @classmethod
+    def _cerca_dizy(cls, parola):
+        slug = cls._slug_vocabolo(parola)
+        if not slug:
+            return None
+        url = f"https://www.dizy.com/it/voce/{slug}"
+        try:
+            res = requests.get(url, headers=cls.HEADERS, timeout=6)
+            if res.status_code != 200:
+                return None
+            grezzo = cls._estrai_testo_html(
+                res.text,
+                [
+                    "meta[name='description']",
+                    ".definizione",
+                    ".significato",
+                    "article p",
+                ]
+            )
+            if BeautifulSoup is not None and not grezzo:
+                soup = BeautifulSoup(res.text, "html.parser")
+                meta = soup.find("meta", attrs={"name": "description"})
+                if meta and meta.get("content"):
+                    grezzo = cls._pulisci_testo(meta["content"])
+            if grezzo and "404" not in grezzo.lower():
+                return cls._sintetizza_definizione(parola, grezzo)
+        except Exception:
+            return None
+        return None
+
+    @classmethod
+    def _cerca_treccani(cls, parola):
+        slug = cls._slug_vocabolo(parola)
+        if not slug:
+            return None
+        url = f"https://www.treccani.it/vocabolario/{slug}/"
+        try:
+            res = requests.get(url, headers=cls.HEADERS, timeout=6)
+            if res.status_code != 200:
+                return None
+            grezzo = cls._estrai_testo_html(
+                res.text,
+                [
+                    "meta[name='description']",
+                    ".definition",
+                    ".lemma-text",
+                    "article p",
+                ]
+            )
+            if BeautifulSoup is not None and not grezzo:
+                soup = BeautifulSoup(res.text, "html.parser")
+                meta = soup.find("meta", attrs={"name": "description"})
+                if meta and meta.get("content"):
+                    grezzo = cls._pulisci_testo(meta["content"])
+            if grezzo and len(grezzo) >= 8:
+                return cls._sintetizza_definizione(parola, grezzo)
+        except Exception:
+            return None
+        return None
 
     @classmethod
     def _cerca_wiktionary(cls, parola):
@@ -109,11 +220,13 @@ class EstrattoreDefinizioniWeb:
         if p in cache:
             return cache[p]
 
-        definizione = cls._cerca_wiktionary(p)
-        if not definizione:
-            definizione = cls._cerca_wikipedia(p)
-        if not definizione:
-            definizione = f"Definizione non disponibile online per {p}"
+        definizione = (
+            cls._cerca_dizy(p)
+            or cls._cerca_treccani(p)
+            or cls._cerca_wiktionary(p)
+            or cls._cerca_wikipedia(p)
+            or f"Definizione non disponibile online per {p}"
+        )
 
         cache[p] = definizione
         return definizione
@@ -361,7 +474,7 @@ class MotoreArchitetto:
         """
         Genera un PDF con:
         - Schema (completato con lettere oppure vuoto con sole caselle nere e numeri)
-        - Definizioni divise in Orizzontali e Verticali (parola + definizione sotto)
+        - Definizioni divise in Orizzontali e Verticali senza mostrare la soluzione
         """
         pdf = FPDF(orientation="P", unit="mm", format="A4")
         pdf.set_auto_page_break(auto=True, margin=12)
@@ -424,22 +537,19 @@ class MotoreArchitetto:
             pdf.cell(0, 6, MotoreArchitetto._pulisci_testo_pdf(titolo_sezione), ln=True)
             if not voci:
                 pdf.set_font("Helvetica", "I", 9.5)
-                pdf.cell(0, 5, "Nessuna parola presente.", ln=True)
+                pdf.cell(0, 5, "Nessuna definizione presente.", ln=True)
                 pdf.ln(2)
                 return
 
             for voce in voci:
                 prefisso = f"{voce['num']}. " if voce.get('num') else f"(R{voce['r']} C{voce['c']}) "
-                parola = voce['p']
-                definizione = voce['definizione']
+                definizione = EstrattoreDefinizioniWeb._maschera_soluzione(
+                    voce.get('definizione', ''), voce.get('p', '')
+                )
 
-                pdf.set_font("Helvetica", "B", 10)
-                pdf.set_text_color(30, 30, 30)
-                pdf.cell(0, 5, MotoreArchitetto._pulisci_testo_pdf(f"{prefisso}{parola}"), ln=True)
-
-                pdf.set_font("Helvetica", "", 9.5)
-                pdf.set_text_color(75, 75, 75)
-                pdf.multi_cell(0, 4.5, MotoreArchitetto._pulisci_testo_pdf(f"   {definizione}"))
+                pdf.set_font("Helvetica", "", 10)
+                pdf.set_text_color(45, 45, 45)
+                pdf.multi_cell(0, 4.8, MotoreArchitetto._pulisci_testo_pdf(f"{prefisso}{definizione}"))
                 pdf.ln(1.5)
 
         scrivi_blocco_definizioni("ORIZZONTALI", orizzontali_def)
@@ -489,6 +599,38 @@ class MotoreArchitetto:
 def _azzera_esiti_finali():
     st.session_state.pacchetto_finale = None
     st.session_state.verifica_definizioni = None
+    st.session_state.blocco_pdf_attivo = False
+    st.session_state.forza_generazione_pdf = False
+
+
+def _costruisci_pacchetto_finale(stato, cache):
+    orizz_raw, vert_raw = MotoreArchitetto.estrai_parole_da_griglia(stato)
+
+    orizz_def = [
+        {
+            **item,
+            "definizione": EstrattoreDefinizioniWeb.ottieni_definizione(item["p"], cache)
+        }
+        for item in orizz_raw
+    ]
+
+    vert_def = [
+        {
+            **item,
+            "definizione": EstrattoreDefinizioniWeb.ottieni_definizione(item["p"], cache)
+        }
+        for item in vert_raw
+    ]
+
+    pdf_pieno = MotoreArchitetto.genera_pdf(stato, True, orizz_def, vert_def)
+    pdf_vuoto = MotoreArchitetto.genera_pdf(stato, False, orizz_def, vert_def)
+
+    return {
+        "orizzontali": orizz_def,
+        "verticali": vert_def,
+        "pdf_pieno": pdf_pieno,
+        "pdf_vuoto": pdf_vuoto
+    }
 
 
 def main():
@@ -502,6 +644,10 @@ def main():
         st.session_state.pacchetto_finale = None
     if 'verifica_definizioni' not in st.session_state:
         st.session_state.verifica_definizioni = None
+    if 'blocco_pdf_attivo' not in st.session_state:
+        st.session_state.blocco_pdf_attivo = False
+    if 'forza_generazione_pdf' not in st.session_state:
+        st.session_state.forza_generazione_pdf = False
 
     stato = st.session_state.schema
 
@@ -518,7 +664,7 @@ def main():
 
         scelta = st.selectbox("Scegli formato:", list(formati.keys()))
         rows, cols = formati[scelta]
-        
+
         if 'titolo_schema' not in st.session_state:
             st.session_state.titolo_schema = scelta
 
@@ -527,7 +673,7 @@ def main():
             st.session_state.titolo_schema = scelta
             _azzera_esiti_finali()
             st.rerun()
-            
+
         st.divider()
         st.subheader("✍️ Inserimento Parola")
         p_in = st.text_input("Parola (libera):", key="input_parola").upper().strip()
@@ -593,44 +739,50 @@ def main():
         st.subheader("📦 Finalizza Schema")
 
         if st.button("✅ VERIFICA DEFINIZIONI", use_container_width=True):
-            with st.spinner("Verifica esistenza e qualità delle definizioni sul web..."):
-                st.session_state.verifica_definizioni = EstrattoreDefinizioniWeb.verifica_definizioni(
+            with st.spinner("Verifica esistenza e qualità delle definizioni su Dizy, Treccani e fonti web..."):
+                esito = EstrattoreDefinizioniWeb.verifica_definizioni(
                     stato, st.session_state.cache_definizioni
                 )
+                st.session_state.verifica_definizioni = esito
+                st.session_state.forza_generazione_pdf = False
+                if not esito["tutto_ok"]:
+                    st.session_state.blocco_pdf_attivo = True
+                    st.session_state.pacchetto_finale = None
+                else:
+                    st.session_state.blocco_pdf_attivo = False
             st.rerun()
 
         if st.button("🧩 GENERA SCHEMI E DEFINIZIONI", use_container_width=True):
-            with st.spinner("Estrazione parole e ricerca definizioni sul web..."):
-                orizz_raw, vert_raw = MotoreArchitetto.estrai_parole_da_griglia(stato)
+            with st.spinner("Controllo definizioni e generazione schemi..."):
+                esito = EstrattoreDefinizioniWeb.verifica_definizioni(
+                    stato, st.session_state.cache_definizioni
+                )
+                st.session_state.verifica_definizioni = esito
 
-                orizz_def = []
-                for item in orizz_raw:
-                    orizz_def.append({
-                        **item,
-                        "definizione": EstrattoreDefinizioniWeb.ottieni_definizione(
-                            item["p"], st.session_state.cache_definizioni
-                        )
-                    })
-
-                vert_def = []
-                for item in vert_raw:
-                    vert_def.append({
-                        **item,
-                        "definizione": EstrattoreDefinizioniWeb.ottieni_definizione(
-                            item["p"], st.session_state.cache_definizioni
-                        )
-                    })
-
-                pdf_pieno = MotoreArchitetto.genera_pdf(stato, True, orizz_def, vert_def)
-                pdf_vuoto = MotoreArchitetto.genera_pdf(stato, False, orizz_def, vert_def)
-
-                st.session_state.pacchetto_finale = {
-                    "orizzontali": orizz_def,
-                    "verticali": vert_def,
-                    "pdf_pieno": pdf_pieno,
-                    "pdf_vuoto": pdf_vuoto
-                }
+                if not esito["tutto_ok"] and not st.session_state.forza_generazione_pdf:
+                    st.session_state.blocco_pdf_attivo = True
+                    st.session_state.pacchetto_finale = None
+                else:
+                    st.session_state.blocco_pdf_attivo = False
+                    st.session_state.pacchetto_finale = _costruisci_pacchetto_finale(
+                        stato, st.session_state.cache_definizioni
+                    )
+                    st.session_state.forza_generazione_pdf = False
             st.rerun()
+
+        if st.session_state.blocco_pdf_attivo:
+            st.warning(
+                "Generazione PDF bloccata: ci sono definizioni mancanti o con errori."
+            )
+            if st.button("⚠️ FORZA GENERAZIONE PDF", use_container_width=True):
+                with st.spinner("Generazione forzata dei PDF in corso..."):
+                    st.session_state.forza_generazione_pdf = True
+                    st.session_state.blocco_pdf_attivo = False
+                    st.session_state.pacchetto_finale = _costruisci_pacchetto_finale(
+                        stato, st.session_state.cache_definizioni
+                    )
+                    st.session_state.forza_generazione_pdf = False
+                st.rerun()
 
         if st.session_state.pacchetto_finale:
             st.download_button(
@@ -649,7 +801,7 @@ def main():
             )
 
     st.title(f"🧩 {st.session_state.titolo_schema}")
-    
+
     codice_tabella = MotoreArchitetto.render_html(stato, anteprima_data)
 
     if hasattr(st, "html"):
@@ -665,11 +817,11 @@ def main():
             st.success(f"Verifica completata: tutte le {esito['totale']} definizioni sono presenti e senza errori.")
         else:
             st.error(
-                f"Verifica completata: {len(esito['problemi'])} su {esito['totale']} voci presentano problemi o definizioni mancanti."
+                f"Generazione PDF bloccata: {len(esito['problemi'])} su {esito['totale']} voci presentano definizioni mancanti o errori."
             )
             for prob in esito["problemi"]:
                 rif = f"{prob['num']}. " if prob.get("num") else f"R{prob['r']} C{prob['c']} - "
-                st.write(f"- **{prob['direzione']}** ({rif}**{prob['p']}**): {prob['motivo']}")
+                st.write(f"- **{prob['direzione']}** ({rif}voce da {len(prob['p'])} lettere): {prob['motivo']}")
 
     st.divider()
     col1, col2 = st.columns(2)
@@ -692,22 +844,30 @@ def main():
         if orizz_mostra:
             for item in orizz_mostra:
                 num_txt = f"{item['num']}. " if item.get('num') else f"R{item['r']} C{item['c']}: "
-                st.write(f"{num_txt}**{item['p']}**")
                 if item.get("definizione"):
-                    st.write(item["definizione"])
+                    defn_pulita = EstrattoreDefinizioniWeb._maschera_soluzione(
+                        item["definizione"], item["p"]
+                    )
+                    st.write(f"**{num_txt}**{defn_pulita}")
+                else:
+                    st.write(f"**{num_txt}**({len(item['p'])} lettere)")
         else:
-            st.write("Nessuna parola.")
+            st.write("Nessuna definizione.")
 
     with col2:
         st.subheader("Verticali")
         if vert_mostra:
             for item in vert_mostra:
                 num_txt = f"{item['num']}. " if item.get('num') else f"R{item['r']} C{item['c']}: "
-                st.write(f"{num_txt}**{item['p']}**")
                 if item.get("definizione"):
-                    st.write(item["definizione"])
+                    defn_pulita = EstrattoreDefinizioniWeb._maschera_soluzione(
+                        item["definizione"], item["p"]
+                    )
+                    st.write(f"**{num_txt}**{defn_pulita}")
+                else:
+                    st.write(f"**{num_txt}**({len(item['p'])} lettere)")
         else:
-            st.write("Nessuna parola.")
+            st.write("Nessuna definizione.")
 
 
 if __name__ == "__main__":
