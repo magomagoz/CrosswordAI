@@ -268,36 +268,30 @@ class EstrattoreDefinizioniWeb:
         return None
 
     @classmethod
-    def _cerca_wiktionary_api(cls, parola):
+    def _cerca_wiktionary_rest(cls, parola):
         termine = (parola or "").lower().strip()
         if not termine:
             return None
-        url = "https://it.wiktionary.org/w/api.php"
-        params = {
-            "action": "query",
-            "prop": "extracts",
-            "explaintext": 1,
-            "exsectionformat": "plain",
-            "format": "json",
-            "titles": termine,
-        }
+        url = f"https://it.wiktionary.org/api/rest_v1/page/definition/{termine}"
         try:
-            res = requests.get(url, params=params, headers=cls.HEADERS, timeout=6)
+            res = requests.get(url, headers=cls.HEADERS, timeout=6)
             if res.status_code != 200:
                 return None
-            pages = res.json().get("query", {}).get("pages", {})
-            for page in pages.values():
-                if not isinstance(page, dict) or "missing" in page:
+            dati = res.json()
+            sezioni = []
+            if isinstance(dati, dict):
+                if "it" in dati:
+                    sezioni.append(dati["it"])
+                for lingua, voci in dati.items():
+                    if lingua != "it":
+                        sezioni.append(voci)
+
+            for voci in sezioni:
+                if not isinstance(voci, list):
                     continue
-                estratto = cls._pulisci_testo(page.get("extract", ""))
-                if not estratto:
-                    continue
-                for riga in estratto.split("\n"):
-                    riga_pulita = riga.strip(" -•*\t")
-                    if len(riga_pulita) >= 10 and not riga_pulita.lower().startswith(
-                        ("italiano", "etimologia", "pronuncia", "sinonimi", "traduzioni", "riferimenti")
-                    ):
-                        sintesi = cls._sintetizza_definizione(parola, riga_pulita)
+                for voce in voci:
+                    for item in voce.get("definitions", []):
+                        sintesi = cls._sintetizza_definizione(parola, item.get("definition", ""))
                         if sintesi:
                             return sintesi
         except Exception:
