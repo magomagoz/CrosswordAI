@@ -518,12 +518,16 @@ def main():
 
         scelta = st.selectbox("Scegli formato:", list(formati.keys()))
         rows, cols = formati[scelta]
+        
+        if 'titolo_schema' not in st.session_state:
+            st.session_state.titolo_schema = scelta
 
         if st.button("Applica Schema"):
             st.session_state.schema = MotoreArchitetto.inizializza_stato(rows, cols)
+            st.session_state.titolo_schema = scelta
             _azzera_esiti_finali()
             st.rerun()
-
+            
         st.divider()
         st.subheader("✍️ Inserimento Parola")
         p_in = st.text_input("Parola (libera):", key="input_parola").upper().strip()
