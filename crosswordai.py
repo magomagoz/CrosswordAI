@@ -711,7 +711,7 @@ class MotoreArchitetto:
         limite_y_basso = 286.0
         larghezza_utile = 210.0 - 2 * margine_x
 
-        titolo = "Cruciverba - Schema Completato" if completato else "Cruciverba - Schema Vuoto"
+        titolo = "{st.session_state.titolo_schema} risolto" if completato else "{st.session_state.titolo_schema}"
         pdf.set_xy(margine_x, margine_top)
         pdf.set_font("Helvetica", "B", 14)
         pdf.set_text_color(0, 0, 0)
@@ -1116,7 +1116,7 @@ def main():
         st.divider()
         st.subheader("📦 Finalizza Schema")
 
-        if st.button("✅ VERIFICA DEFINIZIONI", use_container_width=True):
+        if st.button("✅ VERIFICA PAROLE", use_container_width=True):
             with st.spinner("Verifica esistenza e qualità delle definizioni su Wikipedia, web, Dizy e Treccani..."):
                 esito = EstrattoreDefinizioniWeb.verifica_definizioni(
                     stato, st.session_state.cache_definizioni, st.session_state.cache_lessico
