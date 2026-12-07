@@ -560,33 +560,40 @@ class MotoreArchitetto:
     @staticmethod
     def genera_pdf(stato, completato, orizzontali_def, verticali_def):
         """
-        Genera un PDF con:
-        - Schema (completato con lettere oppure vuoto con sole caselle nere e numeri)
-        - Definizioni divise in Orizzontali e Verticali senza mostrare la soluzione
+        Genera un PDF su una singola pagina A4 con:
+        - Schema (completato oppure vuoto con sole caselle nere a bordino interno bianco e numeri)
+        - Definizioni Orizzontali e Verticali affiancate su due colonne senza soluzioni
         """
         pdf = FPDF(orientation="P", unit="mm", format="A4")
-        pdf.set_auto_page_break(auto=True, margin=12)
+        pdf.set_auto_page_break(auto=False, margin=10)
         pdf.add_page()
 
-        titolo = "{st.session_state.titolo_schema} risolto" if completato else "{st.session_state.titolo_schema}"
-        pdf.set_font("Helvetica", "B", 15)
-        pdf.cell(0, 8, MotoreArchitetto._pulisci_testo_pdf(titolo), ln=True, align="C")
-        pdf.ln(3)
+        margine_x = 10.0
+        margine_top = 10.0
+        limite_y_basso = 286.0
+        larghezza_utile = 210.0 - 2 * margine_x  # 190.0 mm
+
+        titolo = "Cruciverba - Schema Completato" if completato else "Cruciverba - Schema Vuoto"
+        pdf.set_xy(margine_x, margine_top)
+        pdf.set_font("Helvetica", "B", 14)
+        pdf.set_text_color(0, 0, 0)
+        pdf.cell(larghezza_utile, 7, MotoreArchitetto._pulisci_testo_pdf(titolo), ln=True, align="C")
 
         rows = stato['rows']
         cols = stato['cols']
         numeri = MotoreArchitetto.calcola_numeri(stato)
 
-        max_w = 186.0
-        max_h = 115.0
-        cell_size = min(max_w / max(cols, 1), max_h / max(rows, 1), 11.0)
+        max_grid_w = larghezza_utile
+        max_grid_h = 102.0
+        cell_size = min(max_grid_w / max(cols, 1), max_grid_h / max(rows, 1), 9.5)
         grid_w = cell_size * cols
+        grid_h = cell_size * rows
         start_x = (210.0 - grid_w) / 2.0
-        start_y = pdf.get_y()
+        start_y = pdf.get_y() + 2.0
 
         pdf.set_line_width(0.7)
         pdf.set_draw_color(0, 0, 0)
-        pdf.rect(start_x, start_y, grid_w, cell_size * rows)
+        pdf.rect(start_x, start_y, grid_w, grid_h)
 
         for r in range(rows):
             for c in range(cols):
@@ -600,24 +607,99 @@ class MotoreArchitetto:
                 pdf.rect(x, y, cell_size, cell_size, style="DF")
 
                 if val == "#":
-                    inset = max(0.9, cell_size * 0.09)
+                    inset = max(0.8, cell_size * 0.09)
                     pdf.set_fill_color(0, 0, 0)
                     pdf.rect(x + inset, y + inset, cell_size - 2 * inset, cell_size - 2 * inset, style="F")
                 else:
                     if (r, c) in numeri:
-                        pdf.set_font("Helvetica", "", max(5.5, cell_size * 0.24))
+                        pdf.set_font("Helvetica", "", max(5.0, cell_size * 0.23))
                         pdf.set_text_color(85, 85, 85)
-                        pdf.set_xy(x + 0.8, y + 0.5)
-                        pdf.cell(cell_size - 1.2, cell_size * 0.3, str(numeri[(r, c)]), align="L")
+                        pdf.set_xy(x + 0.7, y + 0.4)
+                        pdf.cell(cell_size - 1.0, cell_size * 0.28, str(numeri[(r, c)]), align="L")
 
                     if completato and val.isalpha():
-                        pdf.set_font("Helvetica", "B", max(8.0, cell_size * 0.48))
+                        pdf.set_font("Helvetica", "B", max(7.5, cell_size * 0.48))
                         pdf.set_text_color(50, 50, 50)
                         pdf.set_xy(x, y + cell_size * 0.22)
                         pdf.cell(cell_size, cell_size * 0.72, val, align="C")
 
-        pdf.set_xy(12, start_y + cell_size * rows + 6)
-        pdf.set_text_color(0, 0, 0)
+        y_colonne = start_y + grid_h + 5.0
+        altezza_disponibile = max(20.0, limite_y_basso - y_colonne - 6.0)
+
+        gap_col = 6.0
+        col_w = (larghezza_utile - gap_col) / 2.0  # 92.0 mm per colonna
+        col_sx_x = margine_x
+        col_dx_x = margine_x + col_w + gap_col
+
+        max_voci = max(len(orizzontali_def), len(verticali_def), 1)
+        # Stima compatta per mantenere entrambe le colonne dentro la singola pagina A4
+        stima_righe_per_voce = 2.1
+        altezza_necessaria = max_voci * stima_righe_per_voce * 3.8
+        scala = min(1.0, altezza_disponibile / max(altezza_necessaria, 1.0))
+
+        font_size = max(7.2, min(9.0, 8.8 * scala))
+        interlinea = max(3.2, min(4.1, 3.9 * scala))
+
+        def prepara_voci(voci):
+            risultato = []
+            for voce in voci:
+                prefisso = f"{voce['num']}. " if voce.get('num') else f"(R{voce['r']} C{voce['c']}) "
+                defn = EstrattoreDefinizioniWeb._maschera_soluzione(
+                    voce.get('definizione', ''), voce.get('p', '')
+                )
+                riga = MotoreArchitetto._pulisci_testo_pdf(f"{prefisso}{defn}")
+                if len(riga) > 105:
+                    riga = riga[:102].rsplit(" ", 1)[0].rstrip(",;:") + "..."
+                risultato.append(riga)
+            return risultato
+
+        voci_sx = prepara_voci(orizzontali_def)
+        voci_dx = prepara_voci(verticali_def)
+
+        def disegna_colonna(x_col, titolo_col, righe_voci):
+            pdf.set_xy(x_col, y_colonne)
+            pdf.set_font("Helvetica", "B", max(8.5, font_size + 1.0))
+            pdf.set_text_color(0, 0, 0)
+            pdf.cell(col_w, 5.0, MotoreArchitetto._pulisci_testo_pdf(titolo_col), ln=False)
+
+            curr_y = y_colonne + 6.0
+            pdf.set_font("Helvetica", "", font_size)
+            pdf.set_text_color(45, 45, 45)
+
+            if not righe_voci:
+                pdf.set_xy(x_col, curr_y)
+                pdf.set_font("Helvetica", "I", font_size)
+                pdf.cell(col_w, interlinea, "Nessuna definizione.", ln=False)
+                return
+
+            for testo_voce in righe_voci:
+                if curr_y + interlinea > limite_y_basso:
+                    break
+                pdf.set_xy(x_col, curr_y)
+                y_prima = pdf.get_y()
+                pdf.multi_cell(col_w, interlinea, testo_voce)
+                curr_y = min(limite_y_basso, pdf.get_y() + (interlinea * 0.35))
+                if pdf.get_y() == y_prima:
+                    curr_y += interlinea
+
+        # Linea verticale sottile centrale tra le due colonne
+        x_divisore = col_sx_x + col_w + (gap_col / 2.0)
+        y_fine_divisore = min(limite_y_basso, y_colonne + altezza_disponibile)
+        if y_fine_divisore > y_colonne + 2.0:
+            pdf.set_line_width(0.2)
+            pdf.set_draw_color(170, 170, 170)
+            pdf.line(x_divisore, y_colonne, x_divisore, y_fine_divisore)
+
+        disegna_colonna(col_sx_x, "ORIZZONTALI", voci_sx)
+        disegna_colonna(col_dx_x, "VERTICALI", voci_dx)        
+        
+        disegna_colonna(col_sx_x, "ORIZZONTALI", voci_sx)
+        disegna_colonna(col_dx_x, "VERTICALI", voci_dx)
+
+        output = pdf.output(dest="S")
+        if isinstance(output, (bytes, bytearray)):
+            return bytes(output)
+        return output.encode("latin-1")
 
         def scrivi_blocco_definizioni(titolo_sezione, voci):
             pdf.set_font("Helvetica", "B", 11)
