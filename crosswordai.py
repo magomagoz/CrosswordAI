@@ -840,15 +840,25 @@ def main():
                     
         st.divider()
         st.subheader("🗑️ Elimina Parola")
-        p_del = st.text_input("Scrivi parola da rimuovere:", key="del_parola").upper().strip()
-        if st.button("Rimuovi dallo schema"):
-            if MotoreArchitetto.elimina_parola(stato, p_del):
-                st.success(f"Parola '{p_del}' rimossa!")
+        st.text_input("Scrivi parola da rimuovere:", key="del_parola")
+
+        def esegui_rimozione_parola():
+            parola_target = st.session_state.get("del_parola", "").strip().upper()
+            if MotoreArchitetto.elimina_parola(stato, parola_target):
+                st.session_state["esito_elimina"] = ("ok", f"Parola '{parola_target}' rimossa!")
                 st.session_state["del_parola"] = ""
                 _azzera_esiti_finali()
-                st.rerun()
             else:
-                st.error("Parola non trovata!")
+                st.session_state["esito_elimina"] = ("err", "Parola non trovata!")
+
+        st.button("Rimuovi dallo schema", on_click=esegui_rimozione_parola)
+
+        if st.session_state.get("esito_elimina"):
+            stato_msg, testo_msg = st.session_state.pop("esito_elimina")
+            if stato_msg == "ok":
+                st.success(testo_msg)
+            else:
+                st.error(testo_msg)
 
         st.divider()
         st.subheader("📦 Finalizza Schema")
