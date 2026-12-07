@@ -339,27 +339,36 @@ class EstrattoreDefinizioniWeb:
             ("Verticale", item) for item in vert_raw
         ]
 
+        # Ignora le voci di 2 lettere come richiesto
+        voci_da_verificare = [
+            (direzione, item)
+            for direzione, item in voci
+            if len((item.get("p") or "").strip()) > 2
+        ]
+
         valide = []
         problemi = []
 
-        for direzione, item in voci:
+        for direzione, item in voci_da_verificare:
+            parola = (item.get("p") or "").strip().upper()
             parola_esiste, motivo_parola = cls.verifica_esistenza_parola(
-                item["p"], cache_lessico, cache_definizioni
+                parola, cache_lessico, cache_definizioni
             )
-            defn = cls.ottieni_definizione(item["p"], cache_definizioni)
-            ok_def, motivo_def = cls._valida_definizione(defn)
+
+            # Recupera la definizione in cache/web solo per averla pronta se serve
+            defn = cls.ottieni_definizione(parola, cache_definizioni)
 
             record = {
                 "direzione": direzione,
                 "num": item.get("num"),
                 "r": item["r"],
                 "c": item["c"],
-                "p": item["p"],
+                "p": parola,
                 "definizione": defn,
-                "motivo": motivo_parola if not parola_esiste else motivo_def,
+                "motivo": motivo_parola,
             }
 
-            if parola_esiste and ok_def:
+            if parola_esiste:
                 valide.append(record)
             else:
                 problemi.append(record)
@@ -371,7 +380,6 @@ class EstrattoreDefinizioniWeb:
             "problemi": problemi,
             "tutto_ok": totale > 0 and len(problemi) == 0,
         }
-
 
 class MotoreArchitetto:
     """
@@ -1093,12 +1101,12 @@ def main():
     if st.session_state.verifica_definizioni:
         esito = st.session_state.verifica_definizioni
         if esito["totale"] == 0:
-            st.warning("Nessuna parola di almeno 2 lettere trovata nella griglia da verificare.")
+            st.warning("Nessuna parola di almeno 3 lettere trovata nella griglia da verificare.")
         elif esito["tutto_ok"]:
-            st.success(f"Verifica completata: tutte le {esito['totale']} definizioni sono presenti e senza errori.")
+            st.success(f"Verifica completata: tutte le {esito['totale']} parole risultano esistenti e corrette.")
         else:
             st.error(
-                f"Generazione PDF bloccata: {len(esito['problemi'])} su {esito['totale']} voci presentano definizioni mancanti o errori."
+                f"Generazione PDF bloccata: {len(esito['problemi'])} su {esito['totale']} parole non risultano verificate."
             )
             for prob in esito["problemi"]:
                 rif = f"{prob['num']}. " if prob.get("num") else f"R{prob['r']} C{prob['c']} - "
