@@ -4,6 +4,7 @@ import unicodedata
 import requests
 import streamlit as st
 from fpdf import FPDF
+import json
 
 try:
     from bs4 import BeautifulSoup
@@ -595,6 +596,35 @@ class MotoreArchitetto:
         html += '</table>'
         return html
 
+    @staticmethod
+    def esporta_json(stato):
+        dati = {
+            'rows': stato['rows'],
+            'cols': stato['cols'],
+            'griglia': stato['griglia'],
+            'parole_usate': stato['parole_usate'],
+        }
+        return json.dumps(dati, ensure_ascii=False, indent=2)
+
+    @staticmethod
+    def importa_json(contenuto_bytes_o_str):
+        if isinstance(contenuto_bytes_o_str, bytes):
+            testo = contenuto_bytes_o_str.decode("utf-8")
+        else:
+            testo = str(contenuto_bytes_o_str)
+
+        dati = json.loads(testo)
+        rows = int(dati['rows'])
+        cols = int(dati['cols'])
+        griglia_raw = dati['griglia']
+
+        if len(griglia_raw) != rows or any(len(r) != cols for r in griglia_raw):
+            raise ValueError("Dimensioni della griglia non coerenti con righe e colonne.")
+
+        nuovo_stato = MotoreArchitetto.inizializza_stato(rows, cols)
+        nuovo_stato['griglia'] = [[str(cell)[0] if cell else ' ' for cell in row] for row in griglia_raw]
+        nuovo_stato['parole_usate'] = list(dati.get('parole_usate', []))
+        return nuovo_stato
 
 def _azzera_esiti_finali():
     st.session_state.pacchetto_finale = None
@@ -723,6 +753,31 @@ def main():
                 _azzera_esiti_finali()
                 st.rerun()
 
+        st.divider()
+        st.subheader("💾 Salva / Carica Bozza")
+
+        st.download_button(
+            label="💾 Salva Bozza (JSON)",
+            data=MotoreArchitetto.esporta_json(stato).encode("utf-8"),
+            file_name="cruciverba_bozza.json",
+            mime="application/json",
+            use_container_width=True
+        )
+
+        file_bozza = st.file_uploader("Carica bozza salvata:", type=["json"], key="upload_bozza")
+        if file_bozza is not None:
+            bozza_id = f"{file_bozza.name}_{file_bozza.size}"
+            if st.session_state.get("ultima_bozza_caricata") != bozza_id:
+                try:
+                    nuovo_stato = MotoreArchitetto.importa_json(file_bozza.getvalue())
+                    st.session_state.schema = nuovo_stato
+                    st.session_state.ultima_bozza_caricata = bozza_id
+                    _azzera_esiti_finali()
+                    st.success("Bozza caricata correttamente.")
+                    st.rerun()
+                except Exception as e:
+                    st.error(f"File bozza non valido: {e}")
+        
         st.divider()
         st.subheader("🗑️ Elimina Parola")
         p_del = st.text_input("Scrivi parola da rimuovere:", key="del_parola").upper().strip()
