@@ -597,12 +597,14 @@ class MotoreArchitetto:
         return html
 
     @staticmethod
-    def esporta_json(stato):
+    def esporta_json(stato, titolo_schema=None, cache_definizioni=None):
         dati = {
             'rows': stato['rows'],
             'cols': stato['cols'],
+            'titolo_schema': titolo_schema,
             'griglia': stato['griglia'],
             'parole_usate': stato['parole_usate'],
+            'cache_definizioni': dict(cache_definizioni) if cache_definizioni else {},
         }
         return json.dumps(dati, ensure_ascii=False, indent=2)
 
@@ -624,7 +626,16 @@ class MotoreArchitetto:
         nuovo_stato = MotoreArchitetto.inizializza_stato(rows, cols)
         nuovo_stato['griglia'] = [[str(cell)[0] if cell else ' ' for cell in row] for row in griglia_raw]
         nuovo_stato['parole_usate'] = list(dati.get('parole_usate', []))
-        return nuovo_stato
+
+        titolo_schema = dati.get('titolo_schema')
+        cache_raw = dati.get('cache_definizioni', {})
+        cache_pulita = {
+            str(k).upper().strip(): str(v)
+            for k, v in cache_raw.items()
+            if str(k).strip()
+        } if isinstance(cache_raw, dict) else {}
+
+        return nuovo_stato, titolo_schema, cache_pulita
 
 def _azzera_esiti_finali():
     st.session_state.pacchetto_finale = None
@@ -758,7 +769,11 @@ def main():
 
         st.download_button(
             label="💾 Salva Bozza (JSON)",
-            data=MotoreArchitetto.esporta_json(stato).encode("utf-8"),
+            data=MotoreArchitetto.esporta_json(
+                stato,
+                titolo_schema=st.session_state.get("titolo_schema"),
+                cache_definizioni=st.session_state.get("cache_definizioni"),
+            ).encode("utf-8"),
             file_name="cruciverba_bozza.json",
             mime="application/json",
             use_container_width=True
@@ -769,15 +784,18 @@ def main():
             bozza_id = f"{file_bozza.name}_{file_bozza.size}"
             if st.session_state.get("ultima_bozza_caricata") != bozza_id:
                 try:
-                    nuovo_stato = MotoreArchitetto.importa_json(file_bozza.getvalue())
+                    nuovo_stato, titolo_caricato, cache_caricata = MotoreArchitetto.importa_json(file_bozza.getvalue())
                     st.session_state.schema = nuovo_stato
+                    if titolo_caricato:
+                        st.session_state.titolo_schema = titolo_caricato
+                    st.session_state.cache_definizioni.update(cache_caricata)
                     st.session_state.ultima_bozza_caricata = bozza_id
                     _azzera_esiti_finali()
-                    st.success("Bozza caricata correttamente.")
+                    st.success("Bozza, formato e cache definizioni caricati correttamente.")
                     st.rerun()
                 except Exception as e:
                     st.error(f"File bozza non valido: {e}")
-        
+                    
         st.divider()
         st.subheader("🗑️ Elimina Parola")
         p_del = st.text_input("Scrivi parola da rimuovere:", key="del_parola").upper().strip()
