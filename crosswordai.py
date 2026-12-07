@@ -481,7 +481,7 @@ class MotoreArchitetto:
         pdf.set_auto_page_break(auto=True, margin=12)
         pdf.add_page()
 
-        titolo = "Cruciverba - Schema Completato" if completato else "Cruciverba - Schema Vuoto"
+        titolo = "{st.session_state.titolo_schema} risolto" if completato else "{st.session_state.titolo_schema}"
         pdf.set_font("Helvetica", "B", 15)
         pdf.cell(0, 8, MotoreArchitetto._pulisci_testo_pdf(titolo), ln=True, align="C")
         pdf.ln(3)
