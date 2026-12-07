@@ -648,8 +648,8 @@ def main():
                 use_container_width=True
             )
 
-    st.title("🧩 Griglia Cruciverba")
-
+    st.title(f"🧩 {st.session_state.titolo_schema}")
+    
     codice_tabella = MotoreArchitetto.render_html(stato, anteprima_data)
 
     if hasattr(st, "html"):
