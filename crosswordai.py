@@ -31,6 +31,47 @@ class EstrattoreDefinizioniWeb:
         "errore",
     )
 
+    URL_DIZIONARIO_IT = "https://raw.githubusercontent.com/napolux/paroleitaliane/master/parole_italiane.txt"
+
+    @classmethod
+    def carica_dizionario_ortografico(cls, cache_lessico):
+        if cache_lessico.get("caricato"):
+            return cache_lessico["parole"]
+        try:
+            res = requests.get(cls.URL_DIZIONARIO_IT, headers=cls.HEADERS, timeout=6)
+            if res.status_code == 200:
+                parole = {
+                    riga.strip().upper()
+                    for riga in res.text.splitlines()
+                    if riga.strip().isalpha()
+                }
+                cache_lessico["parole"] = parole
+                cache_lessico["caricato"] = True
+                return parole
+        except Exception:
+            pass
+        cache_lessico["parole"] = set()
+        cache_lessico["caricato"] = False
+        return set()
+
+    @classmethod
+    def verifica_esistenza_parola(cls, parola, cache_lessico, cache_definizioni):
+        p = (parola or "").strip().upper()
+        if not p or not p.isalpha():
+            return False, "Contiene caratteri non validi"
+
+        lessico = cls.carica_dizionario_ortografico(cache_lessico)
+        if lessico and p in lessico:
+            return True, "Parola verificata nel vocabolario italiano"
+
+        # Fallback online (utile per sigle, nomi propri, numeri romani o voci enciclopediche)
+        defn = cls.ottieni_definizione(p, cache_definizioni)
+        ok_def, _ = cls._valida_definizione(defn)
+        if ok_def:
+            return True, "Trovata nelle fonti enciclopediche online"
+
+        return False, "Parola inesistente o scritta in modo errato"
+    
     @classmethod
     def _pulisci_testo(cls, testo):
         if not testo:
@@ -245,7 +286,7 @@ class EstrattoreDefinizioniWeb:
         return True, "OK"
 
     @classmethod
-    def verifica_definizioni(cls, stato, cache):
+    def verifica_definizioni(cls, stato, cache_definizioni, cache_lessico):
         orizz_raw, vert_raw = MotoreArchitetto.estrai_parole_da_griglia(stato)
         voci = [("Orizzontale", item) for item in orizz_raw] + [("Verticale", item) for item in vert_raw]
 
@@ -253,8 +294,12 @@ class EstrattoreDefinizioniWeb:
         problemi = []
 
         for direzione, item in voci:
-            defn = cls.ottieni_definizione(item["p"], cache)
-            ok, motivo = cls._valida_definizione(defn)
+            parola_esiste, motivo_parola = cls.verifica_esistenza_parola(
+                item["p"], cache_lessico, cache_definizioni
+            )
+            defn = cls.ottieni_definizione(item["p"], cache_definizioni)
+            ok_def, motivo_def = cls._valida_definizione(defn)
+
             record = {
                 "direzione": direzione,
                 "num": item.get("num"),
@@ -262,9 +307,10 @@ class EstrattoreDefinizioniWeb:
                 "c": item["c"],
                 "p": item["p"],
                 "definizione": defn,
-                "motivo": motivo,
+                "motivo": motivo_parola if not parola_esiste else motivo_def,
             }
-            if ok:
+
+            if parola_esiste and ok_def:
                 valide.append(record)
             else:
                 problemi.append(record)
@@ -276,8 +322,7 @@ class EstrattoreDefinizioniWeb:
             "problemi": problemi,
             "tutto_ok": totale > 0 and len(problemi) == 0,
         }
-
-
+        
 class MotoreArchitetto:
     """
     Classe con metodi statici per gestire lo stato puro (Dizionario)
@@ -723,6 +768,8 @@ def main():
         st.session_state.schema = MotoreArchitetto.inizializza_stato(13, 9)
     if 'cache_definizioni' not in st.session_state:
         st.session_state.cache_definizioni = {}
+    if 'cache_lessico' not in st.session_state:
+        st.session_state.cache_lessico = {"caricato": False, "parole": set()}        
     if 'pacchetto_finale' not in st.session_state:
         st.session_state.pacchetto_finale = None
     if 'verifica_definizioni' not in st.session_state:
@@ -866,7 +913,7 @@ def main():
         if st.button("✅ VERIFICA DEFINIZIONI", use_container_width=True):
             with st.spinner("Verifica esistenza e qualità delle definizioni su Dizy, Treccani e fonti web..."):
                 esito = EstrattoreDefinizioniWeb.verifica_definizioni(
-                    stato, st.session_state.cache_definizioni
+                    stato, st.session_state.cache_definizioni, st.session_state.cache_lessico
                 )
                 st.session_state.verifica_definizioni = esito
                 st.session_state.forza_generazione_pdf = False
