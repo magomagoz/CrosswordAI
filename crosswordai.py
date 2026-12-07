@@ -867,4 +867,289 @@ def main():
     if 'cache_definizioni' not in st.session_state:
         st.session_state.cache_definizioni = {}
     if 'cache_lessico' not in st.session_state:
-        st.session_state.
+        st.session_state.cache_lessico = {"caricato": False, "parole": set()}
+    if 'pacchetto_finale' not in st.session_state:
+        st.session_state.pacchetto_finale = None
+    if 'verifica_definizioni' not in st.session_state:
+        st.session_state.verifica_definizioni = None
+    if 'blocco_pdf_attivo' not in st.session_state:
+        st.session_state.blocco_pdf_attivo = False
+    if 'forza_generazione_pdf' not in st.session_state:
+        st.session_state.forza_generazione_pdf = False
+
+    stato = st.session_state.schema
+
+    with st.sidebar:
+        st.title("⚙️ Pannello di controllo")
+        st.header("📐 Seleziona Schema")
+
+        formati = {
+            "Incroci obbligati": (13, 9),
+            "Ricerca di parole crociate": (12, 14),
+            "Parole crociate senza schema": (12, 22),
+            "Parole crociate bifrontali": (12, 18),
+        }
+
+        scelta = st.selectbox("Scegli formato:", list(formati.keys()))
+        rows, cols = formati[scelta]
+
+        if 'titolo_schema' not in st.session_state:
+            st.session_state.titolo_schema = scelta
+
+        if st.button("Applica Schema"):
+            st.session_state.schema = MotoreArchitetto.inizializza_stato(rows, cols)
+            st.session_state.titolo_schema = scelta
+            _azzera_esiti_finali()
+            st.rerun()
+
+        st.divider()
+        st.subheader("✍️ Inserimento Parola")
+        p_in = st.text_input("Parola (libera):", key="input_parola").upper().strip()
+        anteprima_data = None
+
+        if p_in:
+            risultato = MotoreArchitetto.trova_incastri(stato, p_in)
+            if risultato:
+                idx = st.selectbox(
+                    "Posizioni:",
+                    range(len(risultato)),
+                    format_func=lambda x: f"{risultato[x]['o']} - R{risultato[x]['r']+1}, C{risultato[x]['c']+1}",
+                )
+                anteprima_data = {
+                    'p': p_in,
+                    'r': risultato[idx]['r'],
+                    'c': risultato[idx]['c'],
+                    'o': risultato[idx]['o'],
+                }
+
+                def conferma_parola():
+                    MotoreArchitetto.inserisci_parola(
+                        stato,
+                        p_in,
+                        risultato[idx]['r'],
+                        risultato[idx]['c'],
+                        risultato[idx]['o'],
+                    )
+                    st.session_state["input_parola"] = ""
+                    _azzera_esiti_finali()
+
+                st.button("🚀 CONFERMA E SCRIVI", on_click=conferma_parola)
+            else:
+                st.error("Nessun incastro possibile.")
+
+        st.divider()
+        st.subheader("⬛ Caselle Nere")
+        c1, c2 = st.columns(2)
+        r_n = c1.number_input("Riga", 1, stato['rows'], 1) - 1
+        c_n = c2.number_input("Col", 1, stato['cols'], 1) - 1
+
+        if st.button("Metti/Togli Nera"):
+            MotoreArchitetto.toggle_nera(stato, r_n, c_n)
+            _azzera_esiti_finali()
+            st.rerun()
+
+        st.divider()
+        st.subheader("🔄 Controllo Mosse")
+        c1, c2 = st.columns(2)
+        if c1.button("⬅️ ANNULLA"):
+            if MotoreArchitetto.annulla(stato):
+                _azzera_esiti_finali()
+                st.rerun()
+        if c2.button("➡️ RIPRISTINA"):
+            if MotoreArchitetto.ripristina(stato):
+                _azzera_esiti_finali()
+                st.rerun()
+
+        st.divider()
+        st.subheader("💾 Salva / Carica Bozza")
+
+        st.download_button(
+            label="💾 Salva Bozza (JSON)",
+            data=MotoreArchitetto.esporta_json(
+                stato,
+                titolo_schema=st.session_state.get("titolo_schema"),
+                cache_definizioni=st.session_state.get("cache_definizioni"),
+            ).encode("utf-8"),
+            file_name="cruciverba_bozza.json",
+            mime="application/json",
+            use_container_width=True,
+        )
+
+        file_bozza = st.file_uploader("Carica bozza salvata:", type=["json"], key="upload_bozza")
+        if file_bozza is not None:
+            bozza_id = f"{file_bozza.name}_{file_bozza.size}"
+            if st.session_state.get("ultima_bozza_caricata") != bozza_id:
+                try:
+                    nuovo_stato, titolo_caricato, cache_caricata = MotoreArchitetto.importa_json(
+                        file_bozza.getvalue()
+                    )
+                    st.session_state.schema = nuovo_stato
+                    if titolo_caricato:
+                        st.session_state.titolo_schema = titolo_caricato
+                    st.session_state.cache_definizioni.update(cache_caricata)
+                    st.session_state.ultima_bozza_caricata = bozza_id
+                    _azzera_esiti_finali()
+                    st.success("Bozza, formato e cache definizioni caricati correttamente.")
+                    st.rerun()
+                except Exception as e:
+                    st.error(f"File bozza non valido: {e}")
+
+        st.divider()
+        st.subheader("🗑️ Elimina Parola")
+        st.text_input("Scrivi parola da rimuovere:", key="del_parola")
+
+        def esegui_rimozione_parola():
+            parola_target = st.session_state.get("del_parola", "").strip().upper()
+            if MotoreArchitetto.elimina_parola(stato, parola_target):
+                st.session_state["esito_elimina"] = ("ok", f"Parola '{parola_target}' rimossa!")
+                st.session_state["del_parola"] = ""
+                _azzera_esiti_finali()
+            else:
+                st.session_state["esito_elimina"] = ("err", "Parola non trovata!")
+
+        st.button("Rimuovi dallo schema", on_click=esegui_rimozione_parola)
+
+        if st.session_state.get("esito_elimina"):
+            stato_msg, testo_msg = st.session_state.pop("esito_elimina")
+            if stato_msg == "ok":
+                st.success(testo_msg)
+            else:
+                st.error(testo_msg)
+
+        st.divider()
+        st.subheader("📦 Finalizza Schema")
+
+        if st.button("✅ VERIFICA DEFINIZIONI", use_container_width=True):
+            with st.spinner("Verifica esistenza e qualità delle definizioni su Wikipedia, web, Dizy e Treccani..."):
+                esito = EstrattoreDefinizioniWeb.verifica_definizioni(
+                    stato, st.session_state.cache_definizioni, st.session_state.cache_lessico
+                )
+                st.session_state.verifica_definizioni = esito
+                st.session_state.forza_generazione_pdf = False
+                if not esito["tutto_ok"]:
+                    st.session_state.blocco_pdf_attivo = True
+                    st.session_state.pacchetto_finale = None
+                else:
+                    st.session_state.blocco_pdf_attivo = False
+            st.rerun()
+
+        if st.button("🧩 GENERA SCHEMI E DEFINIZIONI", use_container_width=True):
+            with st.spinner("Controllo definizioni e generazione schemi..."):
+                esito = EstrattoreDefinizioniWeb.verifica_definizioni(
+                    stato, st.session_state.cache_definizioni, st.session_state.cache_lessico
+                )
+                st.session_state.verifica_definizioni = esito
+
+                if not esito["tutto_ok"] and not st.session_state.forza_generazione_pdf:
+                    st.session_state.blocco_pdf_attivo = True
+                    st.session_state.pacchetto_finale = None
+                else:
+                    st.session_state.blocco_pdf_attivo = False
+                    st.session_state.pacchetto_finale = _costruisci_pacchetto_finale(
+                        stato, st.session_state.cache_definizioni
+                    )
+                    st.session_state.forza_generazione_pdf = False
+            st.rerun()
+
+        if st.session_state.blocco_pdf_attivo:
+            st.warning(
+                "Generazione PDF bloccata: ci sono definizioni mancanti o con errori."
+            )
+            if st.button("⚠️ FORZA GENERAZIONE PDF", use_container_width=True):
+                with st.spinner("Generazione forzata dei PDF in corso..."):
+                    st.session_state.forza_generazione_pdf = True
+                    st.session_state.blocco_pdf_attivo = False
+                    st.session_state.pacchetto_finale = _costruisci_pacchetto_finale(
+                        stato, st.session_state.cache_definizioni
+                    )
+                    st.session_state.forza_generazione_pdf = False
+                st.rerun()
+
+        if st.session_state.pacchetto_finale:
+            st.download_button(
+                label="📥 Scarica PDF Schema Pieno",
+                data=st.session_state.pacchetto_finale["pdf_pieno"],
+                file_name="cruciverba_pieno.pdf",
+                mime="application/pdf",
+                use_container_width=True,
+            )
+            st.download_button(
+                label="📥 Scarica PDF Schema Vuoto",
+                data=st.session_state.pacchetto_finale["pdf_vuoto"],
+                file_name="cruciverba_vuoto.pdf",
+                mime="application/pdf",
+                use_container_width=True,
+            )
+
+    st.title(f"🧩 {st.session_state.titolo_schema}")
+
+    codice_tabella = MotoreArchitetto.render_html(stato, anteprima_data)
+
+    if hasattr(st, "html"):
+        st.html(codice_tabella)
+    else:
+        st.markdown(codice_tabella, unsafe_allow_html=True)
+
+    if st.session_state.verifica_definizioni:
+        esito = st.session_state.verifica_definizioni
+        if esito["totale"] == 0:
+            st.warning("Nessuna parola di almeno 2 lettere trovata nella griglia da verificare.")
+        elif esito["tutto_ok"]:
+            st.success(f"Verifica completata: tutte le {esito['totale']} definizioni sono presenti e senza errori.")
+        else:
+            st.error(
+                f"Generazione PDF bloccata: {len(esito['problemi'])} su {esito['totale']} voci presentano definizioni mancanti o errori."
+            )
+            for prob in esito["problemi"]:
+                rif = f"{prob['num']}. " if prob.get("num") else f"R{prob['r']} C{prob['c']} - "
+                st.write(f"- **{prob['direzione']}** ({rif}voce da {len(prob['p'])} lettere): {prob['motivo']}")
+
+    st.divider()
+    col1, col2 = st.columns(2)
+
+    if st.session_state.pacchetto_finale:
+        orizz_mostra = st.session_state.pacchetto_finale["orizzontali"]
+        vert_mostra = st.session_state.pacchetto_finale["verticali"]
+    else:
+        orizz_mostra = [
+            {**item, "definizione": None}
+            for item in stato['parole_usate'] if item['o'] == 'O'
+        ]
+        vert_mostra = [
+            {**item, "definizione": None}
+            for item in stato['parole_usate'] if item['o'] == 'V'
+        ]
+
+    with col1:
+        st.subheader("Orizzontali")
+        if orizz_mostra:
+            for item in orizz_mostra:
+                num_txt = f"{item['num']}. " if item.get('num') else f"R{item['r']} C{item['c']}: "
+                if item.get("definizione"):
+                    defn_pulita = EstrattoreDefinizioniWeb._maschera_soluzione(
+                        item["definizione"], item["p"]
+                    )
+                    st.write(f"**{num_txt}**{defn_pulita}")
+                else:
+                    st.write(f"**{num_txt}**({len(item['p'])} lettere)")
+        else:
+            st.write("Nessuna definizione.")
+
+    with col2:
+        st.subheader("Verticali")
+        if vert_mostra:
+            for item in vert_mostra:
+                num_txt = f"{item['num']}. " if item.get('num') else f"R{item['r']} C{item['c']}: "
+                if item.get("definizione"):
+                    defn_pulita = EstrattoreDefinizioniWeb._maschera_soluzione(
+                        item["definizione"], item["p"]
+                    )
+                    st.write(f"**{num_txt}**{defn_pulita}")
+                else:
+                    st.write(f"**{num_txt}**({len(item['p'])} lettere)")
+        else:
+            st.write("Nessuna definizione.")
+
+
+if __name__ == "__main__":
+    main()
