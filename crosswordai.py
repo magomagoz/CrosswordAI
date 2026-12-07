@@ -105,12 +105,10 @@ class EstrattoreDefinizioniWeb:
 
     @classmethod
     def _cerca_web_generica(cls, parola):
-        # Prima tenta Google Custom Search API se configurata
         def_google = cls._cerca_google_api(parola)
         if def_google:
             return def_google
 
-        # Fallback su ricerca web HTML per verificare esistenza ed estrarre uno snippet
         try:
             res = requests.get(
                 "https://html.duckduckgo.com/html/",
@@ -127,14 +125,12 @@ class EstrattoreDefinizioniWeb:
             )
             for raw_snip in snippets:
                 sintesi = cls._sintetizza_definizione(parola, raw_snip)
-                if sintesi:
+                if sintesi and len(sintesi) >= 8:
                     return sintesi
-            if re.search(rf"\b{re.escape(parola)}\b", cls._pulisci_testo(res.text), flags=re.IGNORECASE):
-                return f"Termine presente nei risultati web ({len(parola)} lettere)"
         except Exception:
             return None
         return None
-    
+        
     @classmethod
     def _pulisci_testo(cls, testo):
         if not testo:
@@ -774,14 +770,6 @@ class MotoreArchitetto:
 
         disegna_colonna(col_sx_x, "ORIZZONTALI", voci_sx)
         disegna_colonna(col_dx_x, "VERTICALI", voci_dx)        
-        
-        disegna_colonna(col_sx_x, "ORIZZONTALI", voci_sx)
-        disegna_colonna(col_dx_x, "VERTICALI", voci_dx)
-
-        output = pdf.output(dest="S")
-        if isinstance(output, (bytes, bytearray)):
-            return bytes(output)
-        return output.encode("latin-1")
 
         def scrivi_blocco_definizioni(titolo_sezione, voci):
             pdf.set_font("Helvetica", "B", 11)
@@ -1091,8 +1079,9 @@ def main():
         if st.button("🧩 GENERA SCHEMI E DEFINIZIONI", use_container_width=True):
             with st.spinner("Controllo definizioni e generazione schemi..."):
                 esito = EstrattoreDefinizioniWeb.verifica_definizioni(
-                    stato, st.session_state.cache_definizioni
+                    stato, st.session_state.cache_definizioni, st.session_state.cache_lessico
                 )
+
                 st.session_state.verifica_definizioni = esito
 
                 if not esito["tutto_ok"] and not st.session_state.forza_generazione_pdf:
