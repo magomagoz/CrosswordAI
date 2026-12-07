@@ -71,6 +71,69 @@ class EstrattoreDefinizioniWeb:
             return True, "Trovata nelle fonti enciclopediche online"
 
         return False, "Parola inesistente o scritta in modo errato"
+
+    @classmethod
+    def _cerca_google_api(cls, parola):
+        try:
+            import os
+            import streamlit as st
+            api_key = st.secrets.get("GOOGLE_API_KEY") if hasattr(st, "secrets") else None
+            cx = st.secrets.get("GOOGLE_CX") if hasattr(st, "secrets") else None
+            api_key = api_key or os.getenv("GOOGLE_API_KEY")
+            cx = cx or os.getenv("GOOGLE_CX")
+            if not api_key or not cx:
+                return None
+
+            res = requests.get(
+                "https://www.googleapis.com/customsearch/v1",
+                params={"key": api_key, "cx": cx, "q": f"{parola} significato definizione", "hl": "it"},
+                headers=cls.HEADERS,
+                timeout=6,
+            )
+            if res.status_code != 200:
+                return None
+            items = res.json().get("items") or []
+            if not items:
+                return None
+            for item in items:
+                snippet = cls._sintetizza_definizione(parola, item.get("snippet", ""))
+                if snippet:
+                    return snippet
+            return f"Voce riscontrata tramite ricerca web ({len(parola)} lettere)"
+        except Exception:
+            return None
+
+    @classmethod
+    def _cerca_web_generica(cls, parola):
+        # Prima tenta Google Custom Search API se configurata
+        def_google = cls._cerca_google_api(parola)
+        if def_google:
+            return def_google
+
+        # Fallback su ricerca web HTML per verificare esistenza ed estrarre uno snippet
+        try:
+            res = requests.get(
+                "https://html.duckduckgo.com/html/",
+                params={"q": f"{parola} definizione significato"},
+                headers=cls.HEADERS,
+                timeout=6,
+            )
+            if res.status_code != 200 or not res.text:
+                return None
+            snippets = re.findall(
+                r'class=["\']result__snippet[^>]*>(.*?)</(?:a|div)>',
+                res.text,
+                flags=re.IGNORECASE | re.DOTALL,
+            )
+            for raw_snip in snippets:
+                sintesi = cls._sintetizza_definizione(parola, raw_snip)
+                if sintesi:
+                    return sintesi
+            if re.search(rf"\b{re.escape(parola)}\b", cls._pulisci_testo(res.text), flags=re.IGNORECASE):
+                return f"Termine presente nei risultati web ({len(parola)} lettere)"
+        except Exception:
+            return None
+        return None
     
     @classmethod
     def _pulisci_testo(cls, testo):
@@ -259,19 +322,38 @@ class EstrattoreDefinizioniWeb:
         p = parola.upper().strip()
         if not p:
             return ""
-        if p in cache:
+        if p in cache and not any(m in cache[p].lower() for m in cls.MARKER_ERRORE):
             return cache[p]
 
         definizione = (
-            cls._cerca_dizy(p)
-            or cls._cerca_treccani(p)
-            or cls._cerca_wiktionary(p)
+            cls._cerca_wiktionary_api(p)
+            or cls._cerca_wiktionary_rest(p)
             or cls._cerca_wikipedia(p)
+            or cls._cerca_web_generica(p)
+            or cls._cerca_dizy(p)
+            or cls._cerca_treccani(p)
             or f"Definizione non disponibile online per {p}"
         )
 
         cache[p] = definizione
         return definizione
+
+    @classmethod
+    def verifica_esistenza_parola(cls, parola, cache_lessico, cache_definizioni):
+        p = (parola or "").strip().upper()
+        if not p or not p.isalpha():
+            return False, "Contiene caratteri non validi"
+
+        lessico = cls.carica_dizionario_ortografico(cache_lessico)
+        if lessico and p in lessico:
+            return True, "Parola verificata nel dizionario"
+
+        defn = cls.ottieni_definizione(p, cache_definizioni)
+        ok_def, _ = cls._valida_definizione(defn)
+        if ok_def:
+            return True, "Parola trovata sul web"
+
+        return False, "Parola non trovata sul web"
 
     @classmethod
     def _valida_definizione(cls, definizione):
