@@ -268,31 +268,38 @@ class EstrattoreDefinizioniWeb:
         return None
 
     @classmethod
-    def _cerca_wiktionary(cls, parola):
-        termine = parola.lower().strip()
-        url = f"https://it.wiktionary.org/api/rest_v1/page/definition/{termine}"
+    def _cerca_wiktionary_api(cls, parola):
+        termine = (parola or "").lower().strip()
+        if not termine:
+            return None
+        url = "https://it.wiktionary.org/w/api.php"
+        params = {
+            "action": "query",
+            "prop": "extracts",
+            "explaintext": 1,
+            "exsectionformat": "plain",
+            "format": "json",
+            "titles": termine,
+        }
         try:
-            res = requests.get(url, headers=cls.HEADERS, timeout=5)
+            res = requests.get(url, params=params, headers=cls.HEADERS, timeout=6)
             if res.status_code != 200:
                 return None
-            dati = res.json()
-            sezioni = []
-            if isinstance(dati, dict):
-                if "it" in dati:
-                    sezioni.append(dati["it"])
-                for lingua, voci in dati.items():
-                    if lingua != "it":
-                        sezioni.append(voci)
-
-            for voci in sezioni:
-                if not isinstance(voci, list):
+            pages = res.json().get("query", {}).get("pages", {})
+            for page in pages.values():
+                if not isinstance(page, dict) or "missing" in page:
                     continue
-                for voce in voci:
-                    definizioni = voce.get("definitions", [])
-                    for item in definizioni:
-                        def_testo = cls._pulisci_testo(item.get("definition", ""))
-                        if def_testo and len(def_testo) > 3:
-                            return cls._sintetizza_definizione(parola, def_testo)
+                estratto = cls._pulisci_testo(page.get("extract", ""))
+                if not estratto:
+                    continue
+                for riga in estratto.split("\n"):
+                    riga_pulita = riga.strip(" -•*\t")
+                    if len(riga_pulita) >= 10 and not riga_pulita.lower().startswith(
+                        ("italiano", "etimologia", "pronuncia", "sinonimi", "traduzioni", "riferimenti")
+                    ):
+                        sintesi = cls._sintetizza_definizione(parola, riga_pulita)
+                        if sintesi:
+                            return sintesi
         except Exception:
             return None
         return None
@@ -312,6 +319,41 @@ class EstrattoreDefinizioniWeb:
         except Exception:
             return None
         return None
+    
+    @classmethod
+    def ottieni_definizione(cls, parola, cache):
+        p = (parola or "").upper().strip()
+        if not p:
+            return ""
+        if p in cache and not any(m in cache[p].lower() for m in cls.MARKER_ERRORE):
+            return cache[p]
+
+        ricerche = (
+            "_cerca_wiktionary_api",
+            "_cerca_wiktionary_rest",
+            "_cerca_wikipedia",
+            "_cerca_web_generica",
+            "_cerca_dizy",
+            "_cerca_treccani",
+        )
+
+        definizione = None
+        for nome_metodo in ricerche:
+            fn = getattr(cls, nome_metodo, None)
+            if callable(fn):
+                try:
+                    risultato = fn(p)
+                except Exception:
+                    risultato = None
+                if risultato and not any(m in str(risultato).lower() for m in cls.MARKER_ERRORE):
+                    definizione = risultato
+                    break
+
+        if not definizione:
+            definizione = f"Definizione non disponibile online per {p}"
+
+        cache[p] = definizione
+        return definizione
 
     @classmethod
     def ottieni_definizione(cls, parola, cache):
