@@ -115,6 +115,94 @@ class EstrattoreDefinizioniWeb:
         return None
 
     @classmethod
+    def _cerca_crossword_one(cls, parola):
+        p = (parola or "").strip().upper()
+        if len(p) < 3:
+            return None
+
+        url = "http://www.crossword.one/pag_from_word_to_definition.asp"
+        nomi_campo = ("Parola", "parola", "txtParola", "word", "q")
+
+        try:
+            session = requests.Session()
+            session.headers.update(cls.HEADERS)
+
+            # Prima GET per inizializzare eventuali cookie/stato ASP
+            session.get(url, timeout=6)
+
+            html_risposta = None
+            for campo in nomi_campo:
+                res = session.post(
+                    url,
+                    data={campo: p, "Invia": "Invia"},
+                    timeout=6,
+                )
+                if res.status_code == 200 and res.text and p.lower() in res.text.lower():
+                    html_risposta = res.text
+                    break
+
+            if not html_risposta:
+                for campo in nomi_campo:
+                    res = session.get(url, params={campo: p}, timeout=6)
+                    if res.status_code == 200 and res.text and p.lower() in res.text.lower():
+                        html_risposta = res.text
+                        break
+
+            if not html_risposta:
+                return None
+
+            candidati = []
+
+            if BeautifulSoup is not None:
+                soup = BeautifulSoup(html_risposta, "html.parser")
+                for tr in soup.find_all("tr"):
+                    celle = [cls._pulisci_testo(td.get_text(" ", strip=True)) for td in tr.find_all(["td", "th"])]
+                    celle = [c for c in celle if c]
+                    if len(celle) >= 2:
+                        voce_parola = celle[0].upper()
+                        if voce_parola == p:
+                            for blocco in celle[1:]:
+                                for riga in re.split(r"\s{2,}|\n|•", blocco):
+                                    pulita = cls._pulisci_testo(riga)
+                                    if pulita:
+                                        candidati.append(pulita)
+            else:
+                righe_tr = re.findall(r"<tr[^>]*>(.*?)</tr>", html_risposta, flags=re.IGNORECASE | re.DOTALL)
+                for tr_html in righe_tr:
+                    celle_raw = re.findall(r"<t[dh][^>]*>(.*?)</t[dh]>", tr_html, flags=re.IGNORECASE | re.DOTALL)
+                    celle = [cls._pulisci_testo(c) for c in celle_raw if cls._pulisci_testo(c)]
+                    if len(celle) >= 2 and celle[0].upper() == p:
+                        for blocco in celle[1:]:
+                            for riga in re.split(r"\s{2,}|\n|•", blocco):
+                                pulita = cls._pulisci_testo(riga)
+                                if pulita:
+                                    candidati.append(pulita)
+
+            # Preferisce definizioni brevi, chiare e senza "(iniz.)"
+            migliori = []
+            secondarie = []
+            for cand in candidati:
+                if "(iniz.)" in cand.lower():
+                    continue
+                sintesi = cls._sintetizza_definizione(p, cand)
+                if not sintesi or any(m in sintesi.lower() for m in cls.MARKER_ERRORE):
+                    continue
+                if len(sintesi) <= 85:
+                    migliori.append(sintesi)
+                else:
+                    secondarie.append(sintesi)
+
+            if migliori:
+                return migliori[0]
+            if secondarie:
+                return secondarie[0]
+
+        except Exception:
+            return None
+
+        return None
+    
+    @classmethod
     def _pulisci_testo(cls, testo):
         if not testo:
             return ""
@@ -279,6 +367,7 @@ class EstrattoreDefinizioniWeb:
             return cache[p]
 
         ricerche = (
+            "_cerca_crossword_one",
             "_cerca_wikipedia",
             "_cerca_web_generica",
             "_cerca_dizy",
