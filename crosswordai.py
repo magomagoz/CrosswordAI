@@ -1204,7 +1204,7 @@ def main():
             )
             for prob in esito["problemi"]:
                 rif = f"{prob['num']}. " if prob.get("num") else f"R{prob['r']} C{prob['c']} - "
-                st.write(f"- **{prob['direzione']}** ({rif}voce da {len(prob['p'])} lettere): {prob['motivo']}")
+                st.write(f"- {prob['direzione']} ({rif}voce da {len(prob['p'])} lettere): {prob['motivo']}")
 
     st.divider()
     col1, col2 = st.columns(2)
