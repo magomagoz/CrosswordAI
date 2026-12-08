@@ -206,12 +206,16 @@ class EstrattoreDefinizioniWeb:
     def _pulisci_testo(cls, testo):
         if not testo:
             return ""
-        testo = html_lib.unescape(str(testo))
-
-        testo = re.sub(r"\*+", "", testo)
-        testo = re.sub(r"\s+", " ", testo).strip()
-
-        return testo
+        s = str(testo)
+        # Decodifica entità HTML anche doppie (es. &lt;pre&gt; -> <pre>)
+        for _ in range(2):
+            s = html_lib.unescape(s)
+        # Rimuove tutti i tag HTML (anche <pre>, <b>, </b>, etc.)
+        s = re.sub(r"<[^>]+>", " ", s)
+        # Rimuove eventuali asterischi
+        s = re.sub(r"\*+", "", s)
+        s = re.sub(r"\s+", " ", s).strip()
+        return s
 
     @classmethod
     def _slug_vocabolo(cls, parola):
@@ -222,10 +226,13 @@ class EstrattoreDefinizioniWeb:
     @classmethod
     def _maschera_soluzione(cls, definizione, parola):
         p = (parola or "").strip()
-        if not p or not definizione:
-            return definizione
+        if not definizione:
+            return ""
+        testo = cls._pulisci_testo(definizione)
+        if not p:
+            return testo
         pattern = re.compile(rf"\b{re.escape(p)}[a-zàèéìòù]*\b", flags=re.IGNORECASE)
-        mascherata = pattern.sub("...", definizione)
+        mascherata = pattern.sub("...", testo)
         mascherata = re.sub(r"(\.\.\.\s*)+", "... ", mascherata)
         return re.sub(r"\s+", " ", mascherata).strip()
 
@@ -1232,9 +1239,9 @@ def main():
                     defn_pulita = EstrattoreDefinizioniWeb._maschera_soluzione(
                         item["definizione"], item["p"]
                     )
-                    st.write(f"**{num_txt}**{defn_pulita}")
+                    st.write(f"**{num_txt}** {defn_pulita}")
                 else:
-                    st.write(f"**{num_txt}**({len(item['p'])} lettere)")
+                    st.write(f"**{num_txt}** ({len(item['p'])} lettere)")
         else:
             st.write("Nessuna definizione.")
 
@@ -1247,12 +1254,11 @@ def main():
                     defn_pulita = EstrattoreDefinizioniWeb._maschera_soluzione(
                         item["definizione"], item["p"]
                     )
-                    st.write(f"**{num_txt}**{defn_pulita}")
+                    st.write(f"**{num_txt}** {defn_pulita}")
                 else:
-                    st.write(f"**{num_txt}**({len(item['p'])} lettere)")
+                    st.write(f"**{num_txt}** ({len(item['p'])} lettere)")
         else:
             st.write("Nessuna definizione.")
-
 
 if __name__ == "__main__":
     main()
