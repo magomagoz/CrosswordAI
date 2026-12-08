@@ -235,11 +235,10 @@ class EstrattoreDefinizioniWeb:
     def _sintetizza_definizione(cls, parola, testo_grezzo):
         pulito = cls._pulisci_testo(testo_grezzo)
         if not pulito:
-            return f"Definizione non trovata online per {parola}"
+            return ""
 
         pulito = pulito.replace("*", "")
 
-        # Taglia eventuali elenchi multipli separati da |, /, ;, a capo o frase seguita da maiuscola
         spezzata = re.split(
             r"\s+\|\s+|\s+/\s+|;\s+|\n+|(?<=[a-zàèéìòù»”])\s+(?=[A-ZÀÈÉÌÒÙ][a-zàèéìòù]{2,})",
             pulito,
@@ -258,14 +257,26 @@ class EstrattoreDefinizioniWeb:
         prima = cls._maschera_soluzione(prima, parola).replace("*", "").strip()
         prima = prima.rstrip(". ").strip()
 
+        low = prima.lower()
+        frasi_spurie = (
+            "voce di ",
+            "da definire",
+            "definizione non disponibile",
+            "definizione non trovata",
+            "definizione , significato",
+            "definizione, significato",
+            "stai cercando il significato",
+            "scopri definizione e significato",
+            "significati:",
+        )
+        if not prima or len(prima) < 4 or any(f in low for f in frasi_spurie):
+            return ""
+
         if len(prima) > 95:
             troncata = prima[:92].rsplit(" ", 1)[0].rstrip(",;:")
             prima = f"{troncata}..."
 
-        if prima:
-            prima = prima[0].upper() + prima[1:]
-            return prima
-        return f"Voce di {len(parola)} lettere da definire"
+        return prima[0].upper() + prima[1:]
 
     @classmethod
     def _estrai_testo_html(cls, html_raw, selettori):
@@ -794,10 +805,11 @@ class MotoreArchitetto:
             risultato = []
             for voce in voci:
                 prefisso = f"{voce['num']}. " if voce.get('num') else f"(R{voce['r']} C{voce['c']}) "
-                defn = EstrattoreDefinizioniWeb._maschera_soluzione(
-                    voce.get('definizione', ''), voce.get('p', '')
+                defn = EstrattoreDefinizioniWeb._sintetizza_definizione(
+                    voce.get('p', ''), voce.get('definizione', '')
                 )
-                riga = MotoreArchitetto._pulisci_testo_pdf(f"{prefisso}{defn}")
+                testo_completo = f"{prefisso}{defn}" if defn else prefisso.strip()
+                riga = MotoreArchitetto._pulisci_testo_pdf(testo_completo)
                 if len(riga) > 105:
                     riga = riga[:102].rsplit(" ", 1)[0].rstrip(",;:") + "..."
                 risultato.append(riga)
@@ -940,7 +952,9 @@ def _azzera_esiti_finali():
 
 def _costruisci_pacchetto_finale(stato, cache):
     orizz_raw, vert_raw = MotoreArchitetto.estrai_parole_da_griglia(stato)
-
+    orizz_def.sort(key=lambda x: (x.get("num") is None, x.get("num") or 0))
+    vert_def.sort(key=lambda x: (x.get("num") is None, x.get("num") or 0))
+    
     def _voce_con_def(item):
         p = item["p"]
         raw_def = EstrattoreDefinizioniWeb.ottieni_definizione(p, cache)
@@ -1224,13 +1238,13 @@ def main():
 
     def _formatta_voce_video(item):
         num_txt = f"{item['num']}. " if item.get('num') else f"R{item['r']} C{item['c']}: "
-        if item.get("definizione"):
-            defn_pulita = EstrattoreDefinizioniWeb._sintetizza_definizione(
-                item["p"], item["definizione"]
-            ).replace("*", "")
+        defn_pulita = EstrattoreDefinizioniWeb._sintetizza_definizione(
+            item["p"], item.get("definizione") or ""
+        ).replace("*", "")
+        if defn_pulita:
             return f"{html_lib.escape(num_txt)} {html_lib.escape(defn_pulita)}"
-        return f"{html_lib.escape(num_txt)} ({len(item['p'])} lettere)"
-
+        return f"{html_lib.escape(num_txt)}"
+    
     with col1:
         st.subheader("Orizzontali")
         if orizz_mostra:
