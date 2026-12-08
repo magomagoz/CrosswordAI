@@ -237,12 +237,16 @@ class EstrattoreDefinizioniWeb:
         if not pulito:
             return f"Definizione non trovata online per {parola}"
 
-        # Prende solo la prima definizione se sono elencate più voci su una riga
-        prima_voce = re.split(r"\s+\|\s+|\s+/\s+|\s{2,}", pulito)[0].strip()
+        pulito = pulito.replace("*", "")
 
-        # Prende solo la prima frase
-        frasi = re.split(r"(?<=[.!?;])\s+", prima_voce)
-        prima = frasi[0].strip() if frasi else prima_voce
+        # Taglia eventuali elenchi multipli separati da |, /, ;, a capo o frase seguita da maiuscola
+        spezzata = re.split(
+            r"\s+\|\s+|\s+/\s+|;\s+|\n+|(?<=[a-zàèéìòù»”])\s+(?=[A-ZÀÈÉÌÒÙ][a-zàèéìòù]{2,})",
+            pulito,
+        )[0].strip()
+
+        frasi = re.split(r"(?<=[.!?])\s+", spezzata)
+        prima = frasi[0].strip() if frasi else spezzata
         prima = re.sub(r"^\s*[-•*]+\s*", "", prima)
         prima = re.sub(
             rf"^{re.escape(parola)}\s*(\([^)]*\))?\s*[:\-–—]\s*",
@@ -251,11 +255,11 @@ class EstrattoreDefinizioniWeb:
             flags=re.IGNORECASE,
         ).strip()
 
-        prima = cls._maschera_soluzione(prima, parola)
+        prima = cls._maschera_soluzione(prima, parola).replace("*", "").strip()
         prima = prima.rstrip(". ").strip()
 
-        if len(prima) > 120:
-            troncata = prima[:117].rsplit(" ", 1)[0].rstrip(",;:")
+        if len(prima) > 95:
+            troncata = prima[:92].rsplit(" ", 1)[0].rstrip(",;:")
             prima = f"{troncata}..."
 
         if prima:
@@ -934,25 +938,18 @@ def _azzera_esiti_finali():
     st.session_state.blocco_pdf_attivo = False
     st.session_state.forza_generazione_pdf = False
 
-
 def _costruisci_pacchetto_finale(stato, cache):
     orizz_raw, vert_raw = MotoreArchitetto.estrai_parole_da_griglia(stato)
 
-    orizz_def = [
-        {
-            **item,
-            "definizione": EstrattoreDefinizioniWeb.ottieni_definizione(item["p"], cache),
-        }
-        for item in orizz_raw
-    ]
+    def _voce_con_def(item):
+        p = item["p"]
+        raw_def = EstrattoreDefinizioniWeb.ottieni_definizione(p, cache)
+        clean_def = EstrattoreDefinizioniWeb._sintetizza_definizione(p, raw_def).replace("*", "")
+        cache[p.upper()] = clean_def
+        return {**item, "definizione": clean_def}
 
-    vert_def = [
-        {
-            **item,
-            "definizione": EstrattoreDefinizioniWeb.ottieni_definizione(item["p"], cache),
-        }
-        for item in vert_raw
-    ]
+    orizz_def = [_voce_con_def(item) for item in orizz_raw]
+    vert_def = [_voce_con_def(item) for item in vert_raw]
 
     pdf_pieno = MotoreArchitetto.genera_pdf(stato, True, orizz_def, vert_def)
     pdf_vuoto = MotoreArchitetto.genera_pdf(stato, False, orizz_def, vert_def)
@@ -963,7 +960,6 @@ def _costruisci_pacchetto_finale(stato, cache):
         "pdf_pieno": pdf_pieno,
         "pdf_vuoto": pdf_vuoto,
     }
-
 
 def main():
     st.set_page_config(page_title="Editor Blindato", layout="wide")
@@ -1226,18 +1222,20 @@ def main():
             for item in stato['parole_usate'] if item['o'] == 'V'
         ]
 
+    def _formatta_voce_video(item):
+        num_txt = f"{item['num']}. " if item.get('num') else f"R{item['r']} C{item['c']}: "
+        if item.get("definizione"):
+            defn_pulita = EstrattoreDefinizioniWeb._sintetizza_definizione(
+                item["p"], item["definizione"]
+            ).replace("*", "")
+            return f"**{html_lib.escape(num_txt)}** {html_lib.escape(defn_pulita)}"
+        return f"**{html_lib.escape(num_txt)}** ({len(item['p'])} lettere)"
+
     with col1:
         st.subheader("Orizzontali")
         if orizz_mostra:
             for item in orizz_mostra:
-                num_txt = f"{item['num']}. " if item.get('num') else f"R{item['r']} C{item['c']}: "
-                if item.get("definizione"):
-                    defn_pulita = EstrattoreDefinizioniWeb._maschera_soluzione(
-                        item["definizione"], item["p"]
-                    )
-                    st.markdown(f"**{html_lib.escape(num_txt)}**{html_lib.escape(defn_pulita)}")
-                else:
-                    st.markdown(f"**{html_lib.escape(num_txt)}**({len(item['p'])} lettere)")
+                st.markdown(_formatta_voce_video(item))
         else:
             st.write("Nessuna definizione.")
 
@@ -1245,14 +1243,7 @@ def main():
         st.subheader("Verticali")
         if vert_mostra:
             for item in vert_mostra:
-                num_txt = f"{item['num']}. " if item.get('num') else f"R{item['r']} C{item['c']}: "
-                if item.get("definizione"):
-                    defn_pulita = EstrattoreDefinizioniWeb._maschera_soluzione(
-                        item["definizione"], item["p"]
-                    )
-                    st.markdown(f"**{html_lib.escape(num_txt)}**{html_lib.escape(defn_pulita)}")
-                else:
-                    st.markdown(f"**{html_lib.escape(num_txt)}**({len(item['p'])} lettere)")
+                st.markdown(_formatta_voce_video(item))
         else:
             st.write("Nessuna definizione.")
 
