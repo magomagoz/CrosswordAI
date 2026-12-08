@@ -185,12 +185,8 @@ class EstrattoreDefinizioniWeb:
                 if "(iniz.)" in cand.lower():
                     continue
                 sintesi = cls._sintetizza_definizione(p, cand)
-                if not sintesi or any(m in sintesi.lower() for m in cls.MARKER_ERRORE):
-                    continue
-                if len(sintesi) <= 85:
-                    migliori.append(sintesi)
-                else:
-                    secondarie.append(sintesi)
+                if sintesi and not any(m in sintesi.lower() for m in cls.MARKER_ERRORE):
+                    return sintesi
 
             if migliori:
                 return migliori[0]
@@ -203,25 +199,23 @@ class EstrattoreDefinizioniWeb:
         return None
     
     @classmethod
-    def _pulisci_testo(cls, testo):
-        if not testo:
-            return ""
-        s = str(testo)
-        # Decodifica entità HTML anche doppie (es. &lt;pre&gt; -> <pre>)
-        for _ in range(2):
-            s = html_lib.unescape(s)
-        # Rimuove tutti i tag HTML (anche <pre>, <b>, </b>, etc.)
-        s = re.sub(r"<[^>]+>", " ", s)
-        # Rimuove eventuali asterischi
-        s = re.sub(r"\*+", "", s)
-        s = re.sub(r"\s+", " ", s).strip()
-        return s
-
-    @classmethod
     def _slug_vocabolo(cls, parola):
         norm = unicodedata.normalize("NFKD", parola.lower().strip())
         senza_accenti = "".join(ch for ch in norm if not unicodedata.combining(ch))
         return re.sub(r"[^a-z0-9-]", "", senza_accenti)
+
+    @classmethod
+    def _pulisci_testo(cls, testo):
+        if not testo:
+            return ""
+        s = str(testo)
+        for _ in range(2):
+            s = html_lib.unescape(s)
+        s = re.sub(r"<[^>]+>", " ", s)
+        # Rimuove qualsiasi asterisco (*)
+        s = s.replace("*", "")
+        s = re.sub(r"\s+", " ", s).strip()
+        return s
 
     @classmethod
     def _maschera_soluzione(cls, definizione, parola):
@@ -234,6 +228,7 @@ class EstrattoreDefinizioniWeb:
         pattern = re.compile(rf"\b{re.escape(p)}[a-zàèéìòù]*\b", flags=re.IGNORECASE)
         mascherata = pattern.sub("...", testo)
         mascherata = re.sub(r"(\.\.\.\s*)+", "... ", mascherata)
+        mascherata = mascherata.replace("*", "")
         return re.sub(r"\s+", " ", mascherata).strip()
 
     @classmethod
@@ -242,12 +237,12 @@ class EstrattoreDefinizioniWeb:
         if not pulito:
             return f"Definizione non trovata online per {parola}"
 
-        # Rimuove asterischi singoli o multipli
-        pulito = re.sub(r"\*+", "", pulito)
-        pulito = re.sub(r"\s+", " ", pulito).strip()
+        # Prende solo la prima definizione se sono elencate più voci su una riga
+        prima_voce = re.split(r"\s+\|\s+|\s+/\s+|\s{2,}", pulito)[0].strip()
 
-        frasi = re.split(r"(?<=[.!?;])\s+", pulito)
-        prima = frasi[0].strip() if frasi else pulito
+        # Prende solo la prima frase
+        frasi = re.split(r"(?<=[.!?;])\s+", prima_voce)
+        prima = frasi[0].strip() if frasi else prima_voce
         prima = re.sub(r"^\s*[-•*]+\s*", "", prima)
         prima = re.sub(
             rf"^{re.escape(parola)}\s*(\([^)]*\))?\s*[:\-–—]\s*",
@@ -259,8 +254,8 @@ class EstrattoreDefinizioniWeb:
         prima = cls._maschera_soluzione(prima, parola)
         prima = prima.rstrip(". ").strip()
 
-        if len(prima) > 135:
-            troncata = prima[:132].rsplit(" ", 1)[0].rstrip(",;:")
+        if len(prima) > 120:
+            troncata = prima[:117].rsplit(" ", 1)[0].rstrip(",;:")
             prima = f"{troncata}..."
 
         if prima:
@@ -724,7 +719,8 @@ class MotoreArchitetto:
         limite_y_basso = 286.0
         larghezza_utile = 210.0 - 2 * margine_x
 
-        titolo = "{st.session_state.titolo_schema} risolto" if completato else "{st.session_state.titolo_schema}"
+        titolo_base = stato.get("titolo_schema") or "Cruciverba"
+        titolo = f"{titolo_base} risolto" if completato else f"{titolo_base}"
         pdf.set_xy(margine_x, margine_top)
         pdf.set_font("Helvetica", "B", 14)
         pdf.set_text_color(0, 0, 0)
@@ -924,11 +920,11 @@ class MotoreArchitetto:
         titolo_schema = dati.get('titolo_schema')
         cache_raw = dati.get('cache_definizioni', {})
         cache_pulita = {
-            str(k).upper().strip(): str(v)
+            str(k).upper().strip(): EstrattoreDefinizioniWeb._maschera_soluzione(str(v), str(k))
             for k, v in cache_raw.items()
             if str(k).strip()
         } if isinstance(cache_raw, dict) else {}
-
+        
         return nuovo_stato, titolo_schema, cache_pulita
 
 
@@ -1239,9 +1235,9 @@ def main():
                     defn_pulita = EstrattoreDefinizioniWeb._maschera_soluzione(
                         item["definizione"], item["p"]
                     )
-                    st.write(f"**{num_txt}** {defn_pulita}")
+                    st.markdown(f"**{html_lib.escape(num_txt)}**{html_lib.escape(defn_pulita)}")
                 else:
-                    st.write(f"**{num_txt}** ({len(item['p'])} lettere)")
+                    st.markdown(f"**{html_lib.escape(num_txt)}**({len(item['p'])} lettere)")
         else:
             st.write("Nessuna definizione.")
 
@@ -1254,9 +1250,9 @@ def main():
                     defn_pulita = EstrattoreDefinizioniWeb._maschera_soluzione(
                         item["definizione"], item["p"]
                     )
-                    st.write(f"**{num_txt}** {defn_pulita}")
+                    st.markdown(f"**{html_lib.escape(num_txt)}**{html_lib.escape(defn_pulita)}")
                 else:
-                    st.write(f"**{num_txt}** ({len(item['p'])} lettere)")
+                    st.markdown(f"**{html_lib.escape(num_txt)}**({len(item['p'])} lettere)")
         else:
             st.write("Nessuna definizione.")
 
