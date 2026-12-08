@@ -1228,8 +1228,8 @@ def main():
             defn_pulita = EstrattoreDefinizioniWeb._sintetizza_definizione(
                 item["p"], item["definizione"]
             ).replace("*", "")
-            return f"**{html_lib.escape(num_txt)}** {html_lib.escape(defn_pulita)}"
-        return f"**{html_lib.escape(num_txt)}** ({len(item['p'])} lettere)"
+            return f"{html_lib.escape(num_txt)} {html_lib.escape(defn_pulita)}"
+        return f"{html_lib.escape(num_txt)} ({len(item['p'])} lettere)"
 
     with col1:
         st.subheader("Orizzontali")
