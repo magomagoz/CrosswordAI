@@ -1218,14 +1218,14 @@ def main():
 
         if st.session_state.pacchetto_finale:
             st.download_button(
-                label="📥 Scarica PDF {st.session_state.titolo_schema} risolto",
+                label="📥 Scarica PDF schema risolto",
                 data=st.session_state.pacchetto_finale["pdf_pieno"],
                 file_name="{st.session_state.titolo_schema} risolto.pdf",
                 mime="application/pdf",
                 use_container_width=True,
             )
             st.download_button(
-                label="📥 Scarica PDF {st.session_state.titolo_schema}",
+                label="📥 Scarica PDF schema",
                 data=st.session_state.pacchetto_finale["pdf_vuoto"],
                 file_name="{st.session_state.titolo_schema}.pdf",
                 mime="application/pdf",
