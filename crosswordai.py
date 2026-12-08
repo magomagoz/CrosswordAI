@@ -126,17 +126,11 @@ class EstrattoreDefinizioniWeb:
         try:
             session = requests.Session()
             session.headers.update(cls.HEADERS)
-
-            # Prima GET per inizializzare eventuali cookie/stato ASP
             session.get(url, timeout=6)
 
             html_risposta = None
             for campo in nomi_campo:
-                res = session.post(
-                    url,
-                    data={campo: p, "Invia": "Invia"},
-                    timeout=6,
-                )
+                res = session.post(url, data={campo: p, "Invia": "Invia"}, timeout=6)
                 if res.status_code == 200 and res.text and p.lower() in res.text.lower():
                     html_risposta = res.text
                     break
@@ -156,31 +150,27 @@ class EstrattoreDefinizioniWeb:
             if BeautifulSoup is not None:
                 soup = BeautifulSoup(html_risposta, "html.parser")
                 for tr in soup.find_all("tr"):
-                    celle = [cls._pulisci_testo(td.get_text(" ", strip=True)) for td in tr.find_all(["td", "th"])]
-                    celle = [c for c in celle if c]
-                    if len(celle) >= 2:
-                        voce_parola = celle[0].upper()
+                    celle_td = tr.find_all(["td", "th"])
+                    if len(celle_td) >= 2:
+                        voce_parola = cls._pulisci_testo(celle_td[0].get_text(" ", strip=True)).upper()
                         if voce_parola == p:
-                            for blocco in celle[1:]:
-                                for riga in re.split(r"\s{2,}|\n|•", blocco):
-                                    pulita = cls._pulisci_testo(riga)
-                                    if pulita:
-                                        candidati.append(pulita)
+                            # Usa "\n" così ogni <br> resta una definizione distinta
+                            testo_def = celle_td[1].get_text("\n", strip=True)
+                            for riga in testo_def.splitlines():
+                                pulita = cls._pulisci_testo(riga)
+                                if pulita:
+                                    candidati.append(pulita)
             else:
                 righe_tr = re.findall(r"<tr[^>]*>(.*?)</tr>", html_risposta, flags=re.IGNORECASE | re.DOTALL)
                 for tr_html in righe_tr:
                     celle_raw = re.findall(r"<t[dh][^>]*>(.*?)</t[dh]>", tr_html, flags=re.IGNORECASE | re.DOTALL)
-                    celle = [cls._pulisci_testo(c) for c in celle_raw if cls._pulisci_testo(c)]
-                    if len(celle) >= 2 and celle[0].upper() == p:
-                        for blocco in celle[1:]:
-                            for riga in re.split(r"\s{2,}|\n|•|\*", blocco):
-                                pulita = cls._pulisci_testo(riga).strip(" *")
-                                if pulita:
-                                    candidati.append(pulita)
+                    if len(celle_raw) >= 2 and cls._pulisci_testo(celle_raw[0]).upper() == p:
+                        blocco_br = re.sub(r"<br\s*/?>", "\n", celle_raw[1], flags=re.IGNORECASE)
+                        for riga in blocco_br.splitlines():
+                            pulita = cls._pulisci_testo(riga)
+                            if pulita:
+                                candidati.append(pulita)
 
-            # Preferisce definizioni brevi, chiare e senza "(iniz.)"
-            migliori = []
-            secondarie = []
             for cand in candidati:
                 if "(iniz.)" in cand.lower():
                     continue
@@ -188,16 +178,11 @@ class EstrattoreDefinizioniWeb:
                 if sintesi and not any(m in sintesi.lower() for m in cls.MARKER_ERRORE):
                     return sintesi
 
-            if migliori:
-                return migliori[0]
-            if secondarie:
-                return secondarie[0]
-
         except Exception:
             return None
 
         return None
-    
+        
     @classmethod
     def _slug_vocabolo(cls, parola):
         norm = unicodedata.normalize("NFKD", parola.lower().strip())
@@ -239,10 +224,8 @@ class EstrattoreDefinizioniWeb:
 
         pulito = pulito.replace("*", "")
 
-        spezzata = re.split(
-            r"\s+\|\s+|\s+/\s+|;\s+|\n+|(?<=[a-zàèéìòù»”])\s+(?=[A-ZÀÈÉÌÒÙ][a-zàèéìòù]{2,})",
-            pulito,
-        )[0].strip()
+        # Prende solo il primo elemento se ci sono separatori espliciti di elenco
+        spezzata = re.split(r"\s+\|\s+|\s+/\s+|;\s+|\n+", pulito)[0].strip()
 
         frasi = re.split(r"(?<=[.!?])\s+", spezzata)
         prima = frasi[0].strip() if frasi else spezzata
@@ -255,6 +238,8 @@ class EstrattoreDefinizioniWeb:
         ).strip()
 
         prima = cls._maschera_soluzione(prima, parola).replace("*", "").strip()
+        # Rimuove eventuali parentesi o virgolette spaiate finali
+        prima = re.sub(r"[\s(\[\"'«-]+$", "", prima).strip()
         prima = prima.rstrip(". ").strip()
 
         low = prima.lower()
@@ -265,11 +250,20 @@ class EstrattoreDefinizioniWeb:
             "definizione non trovata",
             "definizione , significato",
             "definizione, significato",
+            "definizione di",
             "stai cercando il significato",
-            "scopri definizione e significato",
+            "scopri definizione",
             "significati:",
+            "traduzioni di",
+            "il termine",
+            "significa",
         )
-        if not prima or len(prima) < 4 or any(f in low for f in frasi_spurie):
+        if (
+            not prima
+            or len(prima) < 4
+            or low == "definizione"
+            or any(f in low for f in frasi_spurie)
+        ):
             return ""
 
         if len(prima) > 95:
@@ -953,6 +947,10 @@ def _azzera_esiti_finali():
 def _costruisci_pacchetto_finale(stato, cache):
     orizz_raw, vert_raw = MotoreArchitetto.estrai_parole_da_griglia(stato)
 
+    # Esclude le parole di 2 lettere dalle definizioni
+    orizz_filtrate = [item for item in orizz_raw if len((item.get("p") or "").strip()) > 2]
+    vert_filtrate = [item for item in vert_raw if len((item.get("p") or "").strip()) > 2]
+
     def _voce_con_def(item):
         p = item["p"]
         raw_def = EstrattoreDefinizioniWeb.ottieni_definizione(p, cache)
@@ -960,8 +958,8 @@ def _costruisci_pacchetto_finale(stato, cache):
         cache[p.upper()] = clean_def
         return {**item, "definizione": clean_def}
 
-    orizz_def = [_voce_con_def(item) for item in orizz_raw]
-    vert_def = [_voce_con_def(item) for item in vert_raw]
+    orizz_def = [_voce_con_def(item) for item in orizz_filtrate]
+    vert_def = [_voce_con_def(item) for item in vert_filtrate]
 
     orizz_def.sort(key=lambda x: (x.get("num") is None, x.get("num") or 0))
     vert_def.sort(key=lambda x: (x.get("num") is None, x.get("num") or 0))
@@ -1225,16 +1223,24 @@ def main():
     col1, col2 = st.columns(2)
 
     if st.session_state.pacchetto_finale:
-        orizz_mostra = st.session_state.pacchetto_finale["orizzontali"]
-        vert_mostra = st.session_state.pacchetto_finale["verticali"]
+        orizz_mostra = [
+            item for item in st.session_state.pacchetto_finale["orizzontali"]
+            if len((item.get("p") or "").strip()) > 2
+        ]
+        vert_mostra = [
+            item for item in st.session_state.pacchetto_finale["verticali"]
+            if len((item.get("p") or "").strip()) > 2
+        ]
     else:
         orizz_mostra = [
             {**item, "definizione": None}
-            for item in stato['parole_usate'] if item['o'] == 'O'
+            for item in stato['parole_usate']
+            if item['o'] == 'O' and len((item.get("p") or "").strip()) > 2
         ]
         vert_mostra = [
             {**item, "definizione": None}
-            for item in stato['parole_usate'] if item['o'] == 'V'
+            for item in stato['parole_usate']
+            if item['o'] == 'V' and len((item.get("p") or "").strip()) > 2
         ]
 
     def _formatta_voce_video(item):
