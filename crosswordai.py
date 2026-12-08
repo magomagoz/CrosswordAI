@@ -182,7 +182,7 @@ class EstrattoreDefinizioniWeb:
             return None
 
         return None
-        
+
     @classmethod
     def _slug_vocabolo(cls, parola):
         norm = unicodedata.normalize("NFKD", parola.lower().strip())
@@ -486,6 +486,7 @@ class EstrattoreDefinizioniWeb:
             "problemi": problemi,
             "tutto_ok": totale > 0 and len(problemi) == 0,
         }
+
 
 class MotoreArchitetto:
     """
@@ -897,7 +898,7 @@ class MotoreArchitetto:
         return html
 
     @staticmethod
-    def esporta_json(stato, titolo_schema=None, cache_definizioni=None):
+    def esporta_json(stato, titolo_schema=None, cache_definizioni=None, definizioni_manuali=None):
         dati = {
             'rows': stato['rows'],
             'cols': stato['cols'],
@@ -905,6 +906,7 @@ class MotoreArchitetto:
             'griglia': stato['griglia'],
             'parole_usate': stato['parole_usate'],
             'cache_definizioni': dict(cache_definizioni) if cache_definizioni else {},
+            'definizioni_manuali': dict(definizioni_manuali) if definizioni_manuali else {},
         }
         return json.dumps(dati, ensure_ascii=False, indent=2)
 
@@ -934,8 +936,15 @@ class MotoreArchitetto:
             for k, v in cache_raw.items()
             if str(k).strip()
         } if isinstance(cache_raw, dict) else {}
-        
-        return nuovo_stato, titolo_schema, cache_pulita
+
+        manuali_raw = dati.get('definizioni_manuali', {})
+        manuali_puliti = {
+            str(k).strip(): str(v).replace("*", "").strip()
+            for k, v in manuali_raw.items()
+            if str(k).strip()
+        } if isinstance(manuali_raw, dict) else {}
+
+        return nuovo_stato, titolo_schema, cache_pulita, manuali_puliti
 
 
 def _azzera_esiti_finali():
@@ -944,35 +953,58 @@ def _azzera_esiti_finali():
     st.session_state.blocco_pdf_attivo = False
     st.session_state.forza_generazione_pdf = False
 
+
+def _chiave_voce(orient, item):
+    parola = str(item.get("p") or "").upper().strip()
+    return f"{orient}_{item.get('r')}_{item.get('c')}_{parola}"
+
+
 def _costruisci_pacchetto_finale(stato, cache):
     orizz_raw, vert_raw = MotoreArchitetto.estrai_parole_da_griglia(stato)
+    manuali = st.session_state.get("definizioni_manuali", {})
 
     # Esclude le parole di 2 lettere dalle definizioni
     orizz_filtrate = [item for item in orizz_raw if len((item.get("p") or "").strip()) > 2]
     vert_filtrate = [item for item in vert_raw if len((item.get("p") or "").strip()) > 2]
 
-    def _voce_con_def(item):
-        p = item["p"]
+    def _voce_con_def(item, orient):
+        p = str(item.get("p") or "").upper().strip()
+        chiave = _chiave_voce(orient, item)
+
+        # Se esiste una definizione salvata manualmente, non viene mai sovrascritta
+        if chiave in manuali:
+            testo_manuale = EstrattoreDefinizioniWeb._maschera_soluzione(
+                manuali[chiave], p
+            ).replace("*", "").strip()
+            if p:
+                cache[p] = testo_manuale
+            return {**item, "definizione": testo_manuale, "_manuale": True}
+
         raw_def = EstrattoreDefinizioniWeb.ottieni_definizione(p, cache)
         clean_def = EstrattoreDefinizioniWeb._sintetizza_definizione(p, raw_def).replace("*", "")
-        cache[p.upper()] = clean_def
-        return {**item, "definizione": clean_def}
+        if p:
+            cache[p] = clean_def
+        return {**item, "definizione": clean_def, "_manuale": False}
 
-    orizz_def = [_voce_con_def(item) for item in orizz_filtrate]
-    vert_def = [_voce_con_def(item) for item in vert_filtrate]
+    orizz_def = [_voce_con_def(item, "O") for item in orizz_filtrate]
+    vert_def = [_voce_con_def(item, "V") for item in vert_filtrate]
 
     orizz_def.sort(key=lambda x: (x.get("num") is None, x.get("num") or 0))
     vert_def.sort(key=lambda x: (x.get("num") is None, x.get("num") or 0))
 
-    pdf_pieno = MotoreArchitetto.genera_pdf(stato, True, orizz_def, vert_def)
-    pdf_vuoto = MotoreArchitetto.genera_pdf(stato, False, orizz_def, vert_def)
+    orizz_pdf = [{k: v for k, v in voce.items() if k != "_manuale"} for voce in orizz_def]
+    vert_pdf = [{k: v for k, v in voce.items() if k != "_manuale"} for voce in vert_def]
+
+    pdf_pieno = MotoreArchitetto.genera_pdf(stato, True, orizz_pdf, vert_pdf)
+    pdf_vuoto = MotoreArchitetto.genera_pdf(stato, False, orizz_pdf, vert_pdf)
 
     return {
-        "orizzontali": orizz_def,
-        "verticali": vert_def,
+        "orizzontali": orizz_pdf,
+        "verticali": vert_pdf,
         "pdf_pieno": pdf_pieno,
         "pdf_vuoto": pdf_vuoto,
     }
+
 
 def main():
     st.set_page_config(page_title="Editor Blindato", layout="wide")
@@ -991,6 +1023,8 @@ def main():
         st.session_state.blocco_pdf_attivo = False
     if 'forza_generazione_pdf' not in st.session_state:
         st.session_state.forza_generazione_pdf = False
+    if 'definizioni_manuali' not in st.session_state:
+        st.session_state.definizioni_manuali = {}
 
     stato = st.session_state.schema
 
@@ -1084,6 +1118,7 @@ def main():
                 stato,
                 titolo_schema=st.session_state.get("titolo_schema"),
                 cache_definizioni=st.session_state.get("cache_definizioni"),
+                definizioni_manuali=st.session_state.get("definizioni_manuali"),
             ).encode("utf-8"),
             file_name="cruciverba_bozza.json",
             mime="application/json",
@@ -1095,16 +1130,17 @@ def main():
             bozza_id = f"{file_bozza.name}_{file_bozza.size}"
             if st.session_state.get("ultima_bozza_caricata") != bozza_id:
                 try:
-                    nuovo_stato, titolo_caricato, cache_caricata = MotoreArchitetto.importa_json(
+                    nuovo_stato, titolo_caricato, cache_caricata, manuali_caricati = MotoreArchitetto.importa_json(
                         file_bozza.getvalue()
                     )
                     st.session_state.schema = nuovo_stato
                     if titolo_caricato:
                         st.session_state.titolo_schema = titolo_caricato
                     st.session_state.cache_definizioni.update(cache_caricata)
+                    st.session_state.definizioni_manuali.update(manuali_caricati)
                     st.session_state.ultima_bozza_caricata = bozza_id
                     _azzera_esiti_finali()
-                    st.success("Bozza, formato e cache definizioni caricati correttamente.")
+                    st.success("Bozza, formato, cache e definizioni manuali caricati correttamente.")
                     st.rerun()
                 except Exception as e:
                     st.error(f"File bozza non valido: {e}")
@@ -1220,7 +1256,6 @@ def main():
                 st.write(f"- {prob['direzione']} ({rif}voce da {len(prob['p'])} lettere): {prob['motivo']}")
 
     st.divider()
-    col1, col2 = st.columns(2)
 
     if st.session_state.pacchetto_finale:
         orizz_mostra = [
@@ -1233,40 +1268,100 @@ def main():
         ]
     else:
         orizz_mostra = [
-            {**item, "definizione": None}
+            {
+                **item,
+                "definizione": st.session_state.cache_definizioni.get(
+                    str(item.get("p", "")).upper().strip(), ""
+                ),
+            }
             for item in stato['parole_usate']
             if item['o'] == 'O' and len((item.get("p") or "").strip()) > 2
         ]
         vert_mostra = [
-            {**item, "definizione": None}
+            {
+                **item,
+                "definizione": st.session_state.cache_definizioni.get(
+                    str(item.get("p", "")).upper().strip(), ""
+                ),
+            }
             for item in stato['parole_usate']
             if item['o'] == 'V' and len((item.get("p") or "").strip()) > 2
         ]
 
-    def _formatta_voce_video(item):
-        num_txt = f"{item['num']}. " if item.get('num') else f"R{item['r']} C{item['c']}: "
-        defn_pulita = EstrattoreDefinizioniWeb._sintetizza_definizione(
-            item["p"], item.get("definizione") or ""
-        ).replace("*", "")
-        if defn_pulita:
-            return f"{html_lib.escape(num_txt)} {html_lib.escape(defn_pulita)}"
-        return f"{html_lib.escape(num_txt)}"
-    
-    with col1:
-        st.subheader("Orizzontali")
-        if orizz_mostra:
-            for item in orizz_mostra:
-                st.markdown(_formatta_voce_video(item))
-        else:
-            st.write("Nessuna definizione.")
+    orizz_mostra.sort(key=lambda x: (x.get("num") is None, x.get("num") or 0))
+    vert_mostra.sort(key=lambda x: (x.get("num") is None, x.get("num") or 0))
 
-    with col2:
-        st.subheader("Verticali")
-        if vert_mostra:
-            for item in vert_mostra:
-                st.markdown(_formatta_voce_video(item))
-        else:
+    def _valore_iniziale_voce(orient, item):
+        chiave = _chiave_voce(orient, item)
+        if chiave in st.session_state.definizioni_manuali:
+            return st.session_state.definizioni_manuali[chiave]
+        parola = str(item.get("p") or "").upper().strip()
+        if parola in st.session_state.cache_definizioni:
+            raw = st.session_state.cache_definizioni[parola]
+            return EstrattoreDefinizioniWeb._sintetizza_definizione(parola, raw).replace("*", "")
+        raw_item = item.get("definizione") or ""
+        return EstrattoreDefinizioniWeb._sintetizza_definizione(parola, raw_item).replace("*", "")
+
+    def _disegna_colonna_editabile(titolo_col, orient, voci):
+        st.subheader(titolo_col)
+        if not voci:
             st.write("Nessuna definizione.")
+            return []
+
+        modificate = []
+        for idx_v, item in enumerate(voci):
+            num_txt = f"{item['num']}." if item.get('num') else f"R{item['r']} C{item['c']}:"
+            parola = str(item.get("p") or "").upper().strip()
+            chiave = _chiave_voce(orient, item)
+            val_default = _valore_iniziale_voce(orient, item)
+            is_manuale = chiave in st.session_state.definizioni_manuali
+
+            c_num, c_inp = st.columns([1.2, 8.8])
+            with c_num:
+                badge = " ✏️" if is_manuale else ""
+                st.markdown(f"**{html_lib.escape(num_txt + badge)}**")
+            with c_inp:
+                nuovo_testo = st.text_input(
+                    label=f"Def {num_txt} ({parola})",
+                    value=val_default,
+                    key=f"edit_{chiave}_{idx_v}",
+                    label_visibility="collapsed",
+                    placeholder="Scrivi definizione...",
+                )
+            pulito_input = EstrattoreDefinizioniWeb._maschera_soluzione(
+                nuovo_testo, parola
+            ).replace("*", "").strip()
+            modificate.append({**item, "definizione": pulito_input, "_chiave": chiave})
+        return modificate
+
+    col1, col2 = st.columns(2)
+    with col1:
+        orizz_editate = _disegna_colonna_editabile("Orizzontali", "O", orizz_mostra)
+    with col2:
+        vert_editate = _disegna_colonna_editabile("Verticali", "V", vert_mostra)
+
+    if st.button("💾 Salva definizioni", use_container_width=True):
+        for voce in orizz_editate:
+            st.session_state.definizioni_manuali[voce["_chiave"]] = voce["definizione"]
+            if voce.get("p"):
+                st.session_state.cache_definizioni[voce["p"].upper().strip()] = voce["definizione"]
+        for voce in vert_editate:
+            st.session_state.definizioni_manuali[voce["_chiave"]] = voce["definizione"]
+            if voce.get("p"):
+                st.session_state.cache_definizioni[voce["p"].upper().strip()] = voce["definizione"]
+
+        orizz_pulite = [{k: v for k, v in voce.items() if k != "_chiave"} for voce in orizz_editate]
+        vert_pulite = [{k: v for k, v in voce.items() if k != "_chiave"} for voce in vert_editate]
+
+        st.session_state.pacchetto_finale = {
+            "orizzontali": orizz_pulite,
+            "verticali": vert_pulite,
+            "pdf_pieno": MotoreArchitetto.genera_pdf(stato, True, orizz_pulite, vert_pulite),
+            "pdf_vuoto": MotoreArchitetto.genera_pdf(stato, False, orizz_pulite, vert_pulite),
+        }
+        st.success("Definizioni salvate e PDF aggiornati.")
+        st.rerun()
+
 
 if __name__ == "__main__":
     main()
