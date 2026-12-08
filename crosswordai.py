@@ -952,9 +952,7 @@ def _azzera_esiti_finali():
 
 def _costruisci_pacchetto_finale(stato, cache):
     orizz_raw, vert_raw = MotoreArchitetto.estrai_parole_da_griglia(stato)
-    orizz_def.sort(key=lambda x: (x.get("num") is None, x.get("num") or 0))
-    vert_def.sort(key=lambda x: (x.get("num") is None, x.get("num") or 0))
-    
+
     def _voce_con_def(item):
         p = item["p"]
         raw_def = EstrattoreDefinizioniWeb.ottieni_definizione(p, cache)
@@ -964,6 +962,9 @@ def _costruisci_pacchetto_finale(stato, cache):
 
     orizz_def = [_voce_con_def(item) for item in orizz_raw]
     vert_def = [_voce_con_def(item) for item in vert_raw]
+
+    orizz_def.sort(key=lambda x: (x.get("num") is None, x.get("num") or 0))
+    vert_def.sort(key=lambda x: (x.get("num") is None, x.get("num") or 0))
 
     pdf_pieno = MotoreArchitetto.genera_pdf(stato, True, orizz_def, vert_def)
     pdf_vuoto = MotoreArchitetto.genera_pdf(stato, False, orizz_def, vert_def)
